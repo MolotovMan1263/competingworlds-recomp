@@ -22,7 +22,20 @@ Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to
 
 On PC the settings are in the launcher, and you change them before you play. On Android they are also in the pause menu.
 
-## What you need
+## Download
+
+Both downloads are under [Releases](../../releases). Neither contains anything from the game.
+
+**Windows:** unpack the zip and start `CompetingWorlds.exe`. Choose both discs (`.iso`, USA version) under **Discs**, select
+**Build the game**, then press **Play**. The build is done once and took 11 minutes on a fast PC. Nothing else has to be
+installed. It needs 64-bit Windows 10 or 11, a graphics card with Vulkan and 2 GB of free space. Windows may warn about an
+unknown publisher, because the program isn't signed. Settings and saves are in `%LOCALAPPDATA%\CompetingWorlds`.
+
+**Android:** install the APK and choose the folder with your two discs (ISO or RVZ, USA
+version). The app builds the game from them once, on the device. That took about 15 minutes on an Odin 2 Portal, so keep
+the app open and the device on its charger. It needs a 64-bit ARM device with Android 10 or newer.
+
+## What you need to build it yourself
 
 Windows 10 or 11 (64-bit), about 10 GB of free space, and:
 
@@ -52,7 +65,15 @@ The same from the command line:
 
 The processor needs AVX2 (Intel from 2013, AMD from 2015). For an older one, add `--cpu x86-64-v2`.
 Xbox controllers work right away. On the keyboard: arrows to move, X = A, Z = B, C = X, S = Y, Enter = Start.
-Settings and saves are in `C:\tw\user`. Leave the disc 2 ISO where it is, the game reads it from there.
+F11 or Alt+Enter switches full screen. Settings and saves are in `C:\tw\user`. Leave the disc 2 ISO where it is, the game reads it from there.
+
+## Windows: the download that needs no other tools
+
+    python build.py windows
+
+This makes `C:\tw\CompetingWorlds-<version>-windows.zip`, with the launcher, the runtime and a small compiler in it. It
+needs no disc and has nothing from the game in it. The first run also downloads LLVM (147 MB) and builds that compiler,
+which takes a long time and several GB. The GPL asks for the source code here too, as for the app below.
 
 ## Android: the app that builds the game on your device
 
@@ -71,6 +92,9 @@ free storage for the build. 8 GB of memory or more is best.
 The first run of this command also downloads LLVM (147 MB) and builds a compiler that runs on Android, which takes
 a long time and several GB. If you pass the app on, the GPL asks you to offer its source code too: this repository
 at the version you built.
+
+For a release, raise `VERSION` in `build.py` and add `--key key.properties`, a file outside this repository with
+`keystore`, `storepass`, `keyalias` and `keypass`. The result is `C:\tw\CompetingWorlds-<version>.apk`.
 
 The app is the same for every device. If the device has a second screen of its own, the map and party appear there.
 With any other second display, such as a TV, that is off until you turn on **Lower screen** in the pause menu.
@@ -95,11 +119,13 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
 ## What has been tested
 
 - **PC launcher:** building from an empty folder, stopping and going on, settings reaching the game. On one PC.
+- **Windows download:** builds the whole game from both discs with only its own files, and runs it as fast as the version built
+  with Visual Studio. On one PC, which also has developer tools installed.
 - **PC:** story scenes, towns, the overworld, battles, saving and the change to disc 2, in short sessions.
   Nobody has played it from start to finish yet.
 - **Android:** it builds, and the launcher passes its tests on a PC. It has been played on an AYN Odin 2 Portal and an AYN Thor (8 Gen 2), but not from start to finish.
 - **Building on the device:** the app's steps, with the same compiler version, build the whole game on a PC (9 minutes).
-  It took about 15 minutes on an Odin 2 Portal.
+  It took about 15 minutes on an Odin 2 Portal and under 20 on an AYN Thor.
 - **Not tested:** other regions (they won't work), Linux and macOS (the build script is for Windows).
 
 ## How it works

@@ -19,5 +19,6 @@
 *.bin
 *.keystore
 *.jks
+key.properties
 /work/
 __pycache__/

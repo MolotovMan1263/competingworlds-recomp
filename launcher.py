@@ -18,7 +18,7 @@ from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from recomp import look, settings  # noqa: E402
+from recomp import KIT, default_work, look, settings  # noqa: E402
 from recomp.disc import Disc, DiscError  # noqa: E402
 from recomp.gamepad import Gamepad  # noqa: E402
 
@@ -28,6 +28,9 @@ PYTHON = str(Path(sys.executable).with_name("python.exe")) if sys.executable.low
 STEPS = [("Downloading", "Downloading the source code", 0.0, 0.12), ("Adding our", "Adding our changes", 0.12, 0.13),
          ("Extracting", "Reading disc 1", 0.13, 0.18), ("Building the PC", "Building the runtime", 0.18, 0.55),
          ("Recompiling", "Translating the game's code", 0.55, 0.58), ("Compiling", "Compiling the game's code", 0.58, 0.97)]
+if KIT:  # only the game's code is left to build
+    STEPS = [("Extracting", "Reading disc 1", 0.0, 0.06), ("Recompiling", "Translating the game's code", 0.06, 0.09),
+             ("Compiling", "Compiling the game's code", 0.09, 0.97)]
 KEYS = {"Up": "UP", "Down": "DOWN", "Left": "LEFT", "Right": "RIGHT", "Return": "RETURN", "BackSpace": "BACK", "Tab": "TAB",
         "Shift_L": "LSHIFT", "Shift_R": "RSHIFT", "Control_L": "LCONTROL", "Control_R": "RCONTROL", "comma": "COMMA",
         "period": "PERIOD", "slash": "SLASH", "semicolon": "SEMICOLON", "minus": "MINUS", "equal": "EQUALS",
@@ -35,7 +38,7 @@ KEYS = {"Up": "UP", "Down": "DOWN", "Left": "LEFT", "Right": "RIGHT", "Return": 
         "Insert": "INSERT", "Delete": "DELETE", "Home": "HOME", "End": "END", "Prior": "PRIOR", "Next": "NEXT"}
 PAD_COMMANDS = {"Button A": "act", "Button B": "back", "Pad N": "up", "Pad S": "down", "Pad W": "left", "Pad E": "right",
                 "Left Y+": "up", "Left Y-": "down", "Left X-": "left", "Left X+": "right"}
-PAD_NAMES = {"Pad N": "D-pad up", "Pad S": "D-pad down", "Pad W": "D-pad left", "Pad E": "D-pad right",
+PAD_NAMES = {"Pad N": "Pad up", "Pad S": "Pad down", "Pad W": "Pad left", "Pad E": "Pad right",
              "Left Y+": "LS up", "Left Y-": "LS down", "Left X-": "LS left", "Left X+": "LS right",
              "Right Y+": "RS up", "Right Y-": "RS down", "Right X-": "RS left", "Right X+": "RS right",
              "Shoulder L": "LB", "Shoulder R": "RB", "Trigger L": "LT", "Trigger R": "RT", "Thumb L": "LS click", "Thumb R": "RS click"}
@@ -123,7 +126,12 @@ class Launcher:
 
     @property
     def built(self):
-        return (self.work / "pc/moderngekko-run.exe").exists() and (self.work / "pcgame/gGQSEAF_recomp.dll").exists()
+        if not (self.work / "pcgame/gGQSEAF_recomp.dll").exists():
+            return False
+        if KIT:  # a new version can need the game's code to be built again
+            made = self.work / "pcgame/version.txt"
+            return made.exists() and made.read_text() == (KIT / "tools/module/version.txt").read_text()
+        return (self.work / "pc/moderngekko-run.exe").exists()
 
     def disc_value(self, number):
         path = self.discs[number]
@@ -164,7 +172,8 @@ class Launcher:
         elif self.built:
             rows.append(Row("Build again", "Ready to play", self.start_build, "Only needed after an update. Finished parts are kept."))
         else:
-            rows.append(Row("Build the game", act=self.start_build, hint="Done once. It takes a long time and about 10 GB on this drive."))
+            rows.append(Row("Build the game", act=self.start_build, hint="Done once. " + ("It takes 10 minutes or more, and 2 GB on this drive." if KIT else
+                                                        "It takes a long time and about 10 GB on this drive.")))
         return "Discs", rows
 
     def page_display(self):
@@ -182,7 +191,7 @@ class Launcher:
             Row("Resolution", dict(settings.RESOLUTIONS).get(s.resolution, s.resolution), resolution,
                 "How finely the game is drawn. Lower it if the game runs slowly."),
             Row("Full screen", "On" if s.fullscreen else "Off", lambda: s.set_video("fullscreen", "false" if s.fullscreen else "true"),
-                "Start in full screen."),
+                "Starts the game in full screen. F11 or Alt+Enter changes it while you play."),
             switch("Widescreen", "SymphoniaWidescreen", True, "Shows more of the world on a 16:9 screen."),
             switch("60 fps overworld", "SymphoniaWorld60fps", False, "The original draws the overworld at 30."),
             switch("Background blur", "SymphoniaBlur", True, "The original blurs distant scenery in towns and dungeons."),
@@ -458,7 +467,7 @@ class Launcher:
         home = self.page == "home"
         if home:
             self.look.home()
-            left, top, right, bottom = 40, 450, 580, 690
+            left, top, right, bottom = 40, 416, 580, 696  # with room for a hint of two lines below the entries
         else:
             self.look.sky()
             self.look.text(50, 50, title, size="title")
@@ -475,10 +484,13 @@ class Launcher:
             if row.middle:
                 self.look.text(x + wide * 0.44, y, row.middle, "gold")
             if row.value:
-                self.look.text(x + wide - 80, y, row.value, row.ink, right=True)
+                end = wide - (62 if row.middle else 80)
+                start = wide * 0.44 + self.look.width(row.middle) if row.middle else self.look.width(row.label)
+                room = end - start - (12 if row.middle else 30)
+                self.look.text(x + end, y, self.look.shortened(row.value, room), row.ink, right=True)
         hint, ink = (self.message, "gold") if self.message else (rows[self.at].hint, "teal" if home else "white")
         if home:
-            self.look.text(left + 46, bottom - 30, hint, ink, room=right - left - 60)
+            self.look.text(left + 46, bottom - 50, hint, ink, room=right - left - 70)
             return
         if self.page == "discs":
             if self.look.poster:
@@ -493,7 +505,7 @@ class Launcher:
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                 epilog="Other options are passed on to build.py when it builds the game.")
-    p.add_argument("--work", default="C:/tw" if os.name == "nt" else str(Path.home() / "competingworlds"), help="work folder, as in build.py")
+    p.add_argument("--work", default=default_work(), help="work folder, as in build.py")
     p.add_argument("--play", nargs=argparse.REMAINDER, default=[], help="options for the game, last on the line")
     args, args.extra = p.parse_known_args()
     root = tk.Tk()

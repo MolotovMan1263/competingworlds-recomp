@@ -7,6 +7,7 @@
     python build.py android --disc1 A.iso          build the Android app, with your game in it
     python build.py app                            build an Android app without any game data. It builds the
                                                    game on the device, from the discs its owner chooses
+    python build.py windows                        build the Windows download, also without any game data
 
 Everything goes into a work folder outside this repository (--work, C:\\tw by default). It will hold
 code and pictures made from your disc: keep it, and any app built from it, to yourself.
@@ -25,12 +26,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from recomp import assets, hooks, link, toolkit  # noqa: E402
+from recomp import KIT, assets, bundle, default_work, hooks, link, module, toolkit  # noqa: E402
 from recomp.disc import Disc, DiscError  # noqa: E402
 
 GAME = "GQSEAF"
 UPSTREAM = "https://github.com/ExpansionPak/ModernGekko.git"
 COMMIT = "a2e4e2b026a68d4848f20ebf16f0e0ddeb573957"  # its submodules pin everything else
+VERSION, VERSION_CODE = "0.1.0", 1  # of the app; raise both for each release
 LLVM = "20.1.8"  # the compiler inside the app that builds on the device
 LLVM_SHA256 = "6898f963c8e938981e6c4a302e83ec5beb4630147c7311183cf61069af16333d"
 UNUSED = ["Externals/Qt", "Externals/mGBA/mgba", "Externals/FFmpeg-bin", "Externals/gtest"]
@@ -144,7 +146,7 @@ class Build:
         self.source = self.work / "src"
         self.dolphin = self.source / "vendor/dolphin"
         self.android = self.dolphin / "Source/Android"
-        self.runtime = self.work / "pc"
+        self.runtime = KIT / "runtime" if KIT else self.work / "pc"
         self.game = self.work / "game/disc1"
         self.generated = self.work / "rel/out/generated"
         self.state_file = self.work / "state.json"
@@ -227,6 +229,8 @@ class Build:
         if self.done("recompile", key):
             return
         def tool():
+            if KIT:
+                return KIT / "tools/dolrecomp.exe"
             return next((p for p in (self.runtime / "dolrecomp.exe", *self.runtime.rglob("dolrecomp.exe")) if p.exists()), None)
         if not tool():
             say("Building the recompiler")
@@ -254,7 +258,22 @@ class Build:
                              f"-DCHASSIS_ABI_DIR={core.as_posix()}", f"-DPython3_EXECUTABLE={Path(sys.executable).as_posix()}", *options)
         self.tools.cmake("--build", folder)
 
+    def pc_kit(self):
+        """In the Windows download: only the game's code is left to build."""
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.extract()
+        self.recompile()
+        say("Compiling the game's code for PC (the longest step)")
+        llvm, tools = KIT / "tools/llvm.exe", KIT / "tools/module"
+        module.build(tools, [llvm, "clang"], [llvm, "lld-link"], self.generated, self.work / "pcgame", self.args.jobs, self.args.cpu or module.cpu())
+        shutil.copyfile(tools / "version.txt", self.work / "pcgame/version.txt")
+        if self.args.disc2:
+            self.mark("disc2", str(Path(self.disc(2).path).resolve()))
+        say("Done")
+
     def pc(self):
+        if KIT:
+            return self.pc_kit()
         # Look for everything first, not after the longest steps.
         if not shutil.which("git"):
             raise Stop("Git not found. Install it from git-scm.com.")
@@ -266,7 +285,7 @@ class Build:
         say("Compiling the game's code for PC (the longest step)")
         self.module(self.work / "pcgame", f"-DCMAKE_C_COMPILER={self.tools.clang.as_posix()}",
                     "-DCMAKE_C_COMPILER_TARGET=x86_64-pc-windows-msvc", "-DCMAKE_LINKER_TYPE=MSVC",
-                    f"-DCMAKE_C_FLAGS=-march={self.args.cpu}", "-DRECOMPCORE_MODULE_ENABLE_IPO=OFF")
+                    f"-DCMAKE_C_FLAGS=-march={self.args.cpu or module.cpu()}", "-DRECOMPCORE_MODULE_ENABLE_IPO=OFF")
         if self.args.disc2:
             self.mark("disc2", str(Path(self.disc(2).path).resolve()))
         say("Done. Start it with: python build.py play")
@@ -306,19 +325,61 @@ class Build:
             self.tools.cmake("-S", self.dolphin / "DolRecomp", "-B", folder, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", *self.ndk_options)
         self.tools.cmake("--build", folder, "--target", "dolrecomp")
         self.clean_app()
+        self.licences(self.android / "app/src/main/assets/licences",
+                      {"Android-NDK.txt": self.tools.ndk / "NOTICE", "Android-NDK-toolchain.txt": self.tools.ndk / "NOTICE.toolchain"})
         count = toolkit.build(self.dolphin, self.llvm_source, self.tools.ndk, self.android / "app/src/main/assets")
         say(f"Packed {count} files for building on the device")
         self.package({"libdolrecomp.so": next(p for p in folder.rglob("dolrecomp") if p.is_file()), "libllvm.so": compiler}, "-OnDevice")
+
+    def windows_app(self):
+        """The Windows download. Needs no disc and contains nothing from one."""
+        self.tools.env
+        self.fetch()
+        compiler = self.windows_compiler()
+        self.runtime_pc()
+        folder = self.work / "wintool"
+        self.tools.cmake("-S", self.dolphin / "DolRecomp", "-B", folder, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                         "-DCMAKE_POLICY_DEFAULT_CMP0091=NEW", "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded")
+        self.tools.cmake("--build", folder, "--target", "dolrecomp")
+        say("Packing the Windows version")
+        bundle.icon(folder / "start.ico")
+        (folder / "start.rc").write_text('1 ICON "start.ico"\n', newline="\n")
+        python = Path(sys.base_prefix)
+        run([self.tools.find("rc"), "/nologo", "start.rc"], cwd=folder, env=self.tools.env)
+        run([self.tools.find("cl"), "/nologo", "/O2", "/MT", "/utf-8", f"/I{python / 'include'}", HERE / "windows/start.c", "start.res",
+             "/Fe:CompetingWorlds.exe", "/link", "/SUBSYSTEM:WINDOWS", f"/LIBPATH:{python / 'libs'}", "user32.lib", "/MANIFEST:EMBED",
+             f"/MANIFESTINPUT:{HERE / 'windows/start.manifest'}"], cwd=folder, env=self.tools.env)
+        name = f"CompetingWorlds-{VERSION}-windows"
+        out = self.work / name
+        bundle.build(self, folder / "CompetingWorlds.exe", compiler, next(folder.rglob("dolrecomp.exe")), out)
+        self.licences(out / "licences", {"Python.txt": python / "LICENSE.txt"})
+        bundle.pack(out, self.work / f"{name}.zip")
+        say(f"Done: {self.work / name}.zip")
+
+    def licences(self, out, more):
+        """Puts the licences of everything inside the app into it."""
+        out.mkdir(parents=True, exist_ok=True)
+        files = {"LICENSE.txt": HERE / "LICENSE", "CREDITS.md": HERE / "CREDITS.md", "Dolphin.txt": self.dolphin / "COPYING",
+                 "Dolphin-libraries.md": self.dolphin / "Externals/licenses.md", "LLVM.txt": self.llvm_source / "llvm/LICENSE.TXT", **more}
+        files |= {f"Dolphin-{p.name}": p for p in (self.dolphin / "LICENSES").glob("*.txt")}
+        for name, path in files.items():
+            shutil.copyfile(path, out / name)
+
+    def signing(self):
+        """Gradle's settings for a release, from the file given with --key. Not on the command line, where others could see them."""
+        lines = [x.split("=", 1) for x in Path(self.args.key).read_text(encoding="utf-8").splitlines() if "=" in x and not x.startswith("#")]
+        key = {name.strip(): value.strip() for name, value in lines}
+        missing = [x for x in ("keystore", "storepass", "keyalias", "keypass") if not key.get(x)]
+        if missing or not Path(key["keystore"]).exists():
+            raise Stop(f"{self.args.key} needs keystore (an existing file), storepass, keyalias and keypass.")
+        return {f"ORG_GRADLE_PROJECT_{name}": value for name, value in key.items()}
 
     @property
     def llvm_source(self):
         return self.work / f"llvm/llvm-project-{LLVM}.src"
 
-    def compiler(self):
-        """Clang and lld in one program that runs on Android."""
-        program = self.work / "llvm/arm/bin/llvm"
-        if program.exists():
-            return program
+    def llvm_options(self, target):
+        """Gets LLVM's source, and returns CMake's options for a small compiler for one kind of processor."""
         source = self.llvm_source
         if not (source / "llvm/CMakeLists.txt").exists():
             source.parent.mkdir(parents=True, exist_ok=True)
@@ -340,12 +401,34 @@ class Build:
         rules = source / "llvm/cmake/modules/AddLLVM.cmake"
         text = rules.read_text(encoding="utf-8")
         rules.write_text(text.replace("set(LLVM_LINK_OR_COPY copy)", "set(LLVM_LINK_OR_COPY create_hardlink)"), encoding="utf-8", newline="\n")
-        say("Building the compiler for Android (long, but only once)")
         off = ["LLVM_INCLUDE_TESTS", "LLVM_INCLUDE_BENCHMARKS", "LLVM_INCLUDE_EXAMPLES", "LLVM_INCLUDE_DOCS", "CLANG_INCLUDE_TESTS",
                "LLVM_ENABLE_ZLIB", "LLVM_ENABLE_ZSTD", "LLVM_ENABLE_LIBXML2", "LLVM_ENABLE_LIBEDIT", "LLVM_ENABLE_BINDINGS",
                "LLVM_ENABLE_PLUGINS", "CLANG_ENABLE_STATIC_ANALYZER", "CLANG_ENABLE_ARCMT", "CLANG_PLUGIN_SUPPORT"]
-        common = ["-S", source / "llvm", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DLLVM_ENABLE_PROJECTS=clang;lld",
-                  "-DLLVM_TARGETS_TO_BUILD=AArch64", *[f"-D{x}=OFF" for x in off]]
+        return ["-S", source / "llvm", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DLLVM_ENABLE_PROJECTS=clang;lld",
+                f"-DLLVM_TARGETS_TO_BUILD={target}", *[f"-D{x}=OFF" for x in off]]
+
+    def windows_compiler(self):
+        """Clang and lld in one program that needs nothing else installed."""
+        folder = self.work / "llvm/win"
+        program = folder / "bin/llvm.exe"
+        if not program.exists():
+            options = self.llvm_options("X86")
+            say("Building the compiler for Windows (long, but only once)")
+            if not (folder / "build.ninja").exists():
+                self.tools.cmake(*options, "-B", folder, "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+                                 "-DLLVM_ENABLE_DIA_SDK=OFF", "-DLLVM_BUILD_LLVM_C_DYLIB=OFF", "-DLLVM_TOOL_LLVM_DRIVER_BUILD=ON")
+            self.tools.cmake("--build", folder, "--target", "llvm-driver")
+        if not program.exists():
+            raise Stop("The compiler was built, but the program is missing.")
+        return program
+
+    def compiler(self):
+        """Clang and lld in one program that runs on Android."""
+        program = self.work / "llvm/arm/bin/llvm"
+        if program.exists():
+            return program
+        common = self.llvm_options("AArch64")
+        say("Building the compiler for Android (long, but only once)")
         host, arm = self.work / "llvm/host", self.work / "llvm/arm"
         if not (host / "build.ninja").exists():
             self.tools.cmake(*common, "-B", host)
@@ -363,6 +446,7 @@ class Build:
         """Removes what an earlier build put into the app, so that game data can't get into the wrong one."""
         shutil.rmtree(self.android / "app/src/main/jniLibs", ignore_errors=True)
         shutil.rmtree(self.android / "app/src/main/assets/symphonia", ignore_errors=True)
+        shutil.rmtree(self.android / "app/src/main/assets/licences", ignore_errors=True)
         for name in ("toolkit.zip", "toolkit.txt"):
             (self.android / "app/src/main/assets" / name).unlink(missing_ok=True)
 
@@ -381,14 +465,19 @@ class Build:
         for name, path in programs.items():
             run([strip, "--strip-unneeded", "-o", libs / name, path])
         say("Packaging the app")
-        self.gradle(":app:assembleDebug")
-        out = self.work / f"CompetingWorlds{suffix}.apk"
-        shutil.copyfile(self.android / "app/build/outputs/apk/debug/app-debug.apk", out)
+        version = [f"-PrecompVersion={VERSION}", f"-PrecompVersionCode={VERSION_CODE}"]
+        if self.args.key and suffix:
+            self.gradle(":app:assembleRelease", *version, extra=self.signing())
+            out, made = self.work / f"CompetingWorlds-{VERSION}.apk", "release/app-release.apk"
+        else:
+            self.gradle(":app:assembleDebug", *version)
+            out, made = self.work / f"CompetingWorlds{suffix}.apk", "debug/app-debug.apk"
+        shutil.copyfile(self.android / "app/build/outputs/apk" / made, out)
         say(f"Done: {out}")
 
-    def gradle(self, *tasks):
+    def gradle(self, *tasks, extra=None):
         env = dict(os.environ, JAVA_HOME=str(self.tools.java), ANDROID_HOME=str(self.tools.sdk),
-                   RECOMP_WORK=str(self.work))
+                   RECOMP_WORK=str(self.work), **(extra or {}))
         run([self.android / "gradlew.bat", "-p", self.android, "--console=plain", *tasks], env=env, cwd=self.android)
 
     def test(self):
@@ -449,14 +538,15 @@ class Build:
 
 def main():
     steps = {"check": Build.check, "fetch": Build.fetch, "extract": Build.extract, "pc": Build.pc, "play": Build.play,
-             "android": Build.android_app, "app": Build.device_app, "test": Build.test, "save-changes": Build.save_changes}
+             "android": Build.android_app, "app": Build.device_app, "windows": Build.windows_app, "test": Build.test, "save-changes": Build.save_changes}
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("step", choices=steps)
     p.add_argument("--disc1", help="your disc 1 ISO (USA)")
     p.add_argument("--disc2", help="your disc 2 ISO (USA)")
-    p.add_argument("--work", default="C:/tw", help="work folder. Keep it short: Windows limits path lengths")
+    p.add_argument("--work", default=default_work(), help="work folder. Keep it short: Windows limits path lengths")
     p.add_argument("--disc-art", action="store_true", help="Android: use the menu art from your disc in the launcher")
-    p.add_argument("--cpu", default="x86-64-v3", help="PC: oldest processor to support (x86-64-v3 needs AVX2)")
+    p.add_argument("--key", help="app: make a release, signed with the key that this properties file describes")
+    p.add_argument("--cpu", help="PC: oldest processor to support, x86-64-v2 or x86-64-v3. By default what fits this PC")
     p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2))
     for name in ("clang", "sdk", "ndk", "java"):
         p.add_argument(f"--{name}", help=f"where to find the {name}, if it isn't found by itself")
@@ -465,7 +555,7 @@ def main():
         p.error(f"unknown option {args.extra[0]}")
     try:
         steps[args.step](Build(args))
-    except (Stop, DiscError, OSError) as problem:
+    except (Stop, DiscError, module.CompileError, OSError) as problem:
         sys.exit(f"\n{problem}")
 
 

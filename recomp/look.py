@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import tkinter as tk
+import tkinter.font
 from pathlib import Path
 
 from . import assets, textures
@@ -135,6 +136,7 @@ class Look:
         letters = self.folder / "letters.txt"
         self.disc = letters.exists()
         self.edges = [tuple(map(int, line.split())) for line in letters.read_text().splitlines()] if self.disc else []
+        self.plain = {size: tkinter.font.Font(root=canvas, family=PLAIN_FONT, size=points) for size, points in (("text", 14), ("title", 28))}
 
     def picture(self, name):
         if name not in self.pictures:
@@ -156,35 +158,50 @@ class Look:
     def _has(self, char):
         return 32 < ord(char) < 128 and self.edges[ord(char) - 32][1] > 0
 
-    def _width(self, text, size):
+    def width(self, text, size="text"):
+        if not self.disc:
+            return self.plain[size].measure(text)
         f = SIZES[size]
         return sum((self.edges[ord(c) - 32][1] + 0.5) * f if self._has(c) else 8 * f if c == " " else 12 * f for c in text)
 
     def text(self, x, y, text, ink="white", size="text", right=False, room=None):
         """y is the middle of the line. With room, long text is wrapped to two lines."""
-        if not self.disc:
-            self.canvas.create_text(x, y, text=text, fill=color(INK[ink]), anchor="e" if right else "w", width=room or 0,
-                                    font=(PLAIN_FONT, 14 if size == "text" else 28))
-            return
-        if room and self._width(text, size) > room:
-            lines = [""]
-            for word in text.split(" "):
-                longer = f"{lines[-1]} {word}".strip()
-                if lines[-1] and self._width(longer, size) > room:
-                    lines.append(word)
-                else:
-                    lines[-1] = longer
-            lines = lines[:2]
+        if room and self.width(text, size) > room:
+            lines = self.wrapped(text, room, size)
             for i, line in enumerate(lines):
                 self.text(x, y + (i - (len(lines) - 1) / 2) * 32, line, ink, size)
             return
-        at = x - self._width(text, size) if right else x
+        if not self.disc:
+            self.canvas.create_text(x, y, text=text, fill=color(INK[ink]), anchor="e" if right else "w", font=self.plain[size])
+            return
+        at = x - self.width(text, size) if right else x
         for char in text:
             if self._has(char):
                 self.canvas.create_image(round(at), y, image=self._glyph(char, size, ink), anchor="w")
             elif char != " ":
                 self.canvas.create_text(at, y, text=char, fill=color(INK[ink]), anchor="w", font=(PLAIN_FONT, 14))
-            at += self._width(char, size)
+            at += self.width(char, size)
+
+    def shortened(self, text, room, size="text"):
+        """Leaves out the middle of text that is too long, so that both ends of a file name stay."""
+        short, keep = text, len(text)
+        while keep > 2 and self.width(short, size) > room:
+            keep -= 1
+            short = f"{text[:(keep + 1) // 2]}...{text[len(text) - keep // 2:]}"
+        return short
+
+    def wrapped(self, text, room, size="text", most=2):
+        lines, words = [""], text.split(" ")
+        for i, word in enumerate(words):
+            longer = f"{lines[-1]} {word}".strip()
+            if not lines[-1] or self.width(longer, size) <= room:
+                lines[-1] = longer
+            elif len(lines) < most:
+                lines.append(word)
+            else:
+                lines[-1] = " ".join([lines[-1], *words[i:]])
+                break
+        return [self.shortened(line, room, size) for line in lines]
 
     @property
     def poster(self):
