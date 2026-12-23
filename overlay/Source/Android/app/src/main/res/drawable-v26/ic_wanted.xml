@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The poster, pinned up a little crooked. Sized as a part of the icon, whatever size that is drawn in. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="29.5%" android:insetRight="29.5%" android:insetTop="21.2%" android:insetBottom="21.2%">
+    <rotate android:drawable="@drawable/wanted" android:fromDegrees="-5" android:toDegrees="-5"/>
+</inset>

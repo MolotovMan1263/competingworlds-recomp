@@ -1,0 +1,125 @@
+# Competing Worlds
+
+An unofficial way to play **your own copy** of *Tales of Symphonia* (GameCube, USA) as a recompiled
+program on Windows and Android. It translates the game's code from your disc to C, compiles that for your
+device, and runs it on a runtime based on Dolphin.
+
+**This repository contains no part of the game.** No code, pictures, sound or text from it. You need both
+of your own discs as ISO files. Please don't ask for ISOs, or for builds with the game in them.
+
+Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to their owners.
+
+> **Status: early.** Look at [What has been tested](#what-has-been-tested) before you spend an evening on it.
+
+## What it adds
+
+- 16:9 widescreen, optional 60 fps overworld (30 in the original), higher resolution
+- Much shorter loading times, automatic change to disc 2
+- A launcher for PC with disc setup, display settings, button mapping, bonuses and cheats
+- An Android launcher with its own art: saves with export and import, button mapping, save backups
+- Optional Grade Shop bonuses from the start, cheats, fast forward, intro skip
+- On dual-screen Android devices: a live map, party and enemy HP on the lower screen
+
+On PC the settings are in the launcher, and you change them before you play. On Android they are also in the pause menu.
+
+## What you need
+
+Windows 10 or 11 (64-bit), about 10 GB of free space, and:
+
+| | |
+|---|---|
+| **Your discs** | Both as `.iso`, USA version (`GQSEAF`, revision 0). Dolphin converts RVZ to ISO |
+| **[Git](https://git-scm.com)** and **[Python](https://www.python.org) 3.12+** | |
+| **[Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/)** | With "Desktop development with C++" |
+| **[LLVM](https://releases.llvm.org)** (for PC) | Clang makes the game about twice as fast as Microsoft's compiler |
+| **[Android Studio](https://developer.android.com/studio)** (for Android) | In its SDK Manager, also install SDK platform 36 and the NDK (tested with 27.2) |
+
+The script looks in the usual places. If a tool is somewhere else, add `--clang`, `--sdk`, `--ndk` or `--java`
+with its path. This command shows what is still missing:
+
+    python build.py check
+
+## Build for PC
+
+Double-click `Competing Worlds.cmd`. Choose both discs under **Discs**, select **Build the game**, and wait. After that
+the first screen has **Play**. The launcher works with a mouse, a keyboard or an Xbox controller, and uses your
+disc's own art once the game is built.
+
+The same from the command line:
+
+    python build.py pc --disc1 "D:\my disc 1.iso" --disc2 "D:\my disc 2.iso"
+    python build.py play
+
+The processor needs AVX2 (Intel from 2013, AMD from 2015). For an older one, add `--cpu x86-64-v2`.
+Xbox controllers work right away. On the keyboard: arrows to move, X = A, Z = B, C = X, S = Y, Enter = Start.
+Settings and saves are in `C:\tw\user`. Leave the disc 2 ISO where it is, the game reads it from there.
+
+## Android: the app that builds the game on your device
+
+    python build.py app
+
+This makes `C:\tw\CompetingWorlds-OnDevice.apk`. It needs no disc and has nothing from the game in it. On the first
+start you choose the folder with your discs (ISO or RVZ). The app then translates and compiles the game's code on
+the device, once, and you can play. An interrupted build goes on where it stopped.
+
+The launcher starts out with its own plain art. After the build it uses the title picture, logo, menu font and
+portraits from your disc. **Advanced > Launcher art** switches between the two.
+
+For 64-bit ARM devices with Android 10 or newer and a processor from about 2018 on (ARMv8.2), with about 700 MB of
+free storage for the build. 8 GB of memory or more is best.
+
+The first run of this command also downloads LLVM (147 MB) and builds a compiler that runs on Android, which takes
+a long time and several GB. If you pass the app on, the GPL asks you to offer its source code too: this repository
+at the version you built.
+
+The app is the same for every device. If the device has a second screen of its own, the map and party appear there.
+With any other second display, such as a TV, that is off until you turn on **Lower screen** in the pause menu.
+
+## Android: build everything on the PC
+
+This makes an app that is ready to play, but only for yourself, because your game is in it.
+
+    python build.py android --disc1 "D:\my disc 1.iso"
+
+Install the resulting `C:\tw\CompetingWorlds.apk`, copy both ISOs to
+the device, then choose their folder under **Discs** in the app.
+
+The launcher draws its own art. The world map is made from your disc. If you prefer the look of the game's
+menus, add `--disc-art` to take the title picture, font and menu art from your disc as well.
+
+## Keep what you build to yourself
+
+The work folder (`C:\tw`) and the finished app contain code and pictures from the game. Don't upload or
+share them. The work folder can't be inside this repository, and `.gitignore` blocks the usual file types.
+
+## What has been tested
+
+- **PC launcher:** building from an empty folder, stopping and going on, settings reaching the game. On one PC.
+- **PC:** story scenes, towns, the overworld, battles, saving and the change to disc 2, in short sessions.
+  Nobody has played it from start to finish yet.
+- **Android:** it builds, and the launcher passes its tests on a PC. It has been played on an AYN Odin 2 Portal and an AYN Thor (8 Gen 2), but not from start to finish.
+- **Building on the device:** the app's steps, with the same compiler version, build the whole game on a PC (9 minutes).
+  It took about 15 minutes on an Odin 2 Portal.
+- **Not tested:** other regions (they won't work), Linux and macOS (the build script is for Windows).
+
+## How it works
+
+1. `recomp/disc.py` checks your ISO and extracts it.
+2. `recomp/link.py` adds the game's field and battle modules to its main program.
+3. [DolRecomp](https://github.com/ExpansionPak/DolRecomp) translates the PowerPC code to C.
+4. `recomp/hooks.py` adds our own C at about 20 addresses, for widescreen, 60 fps, faster loading and cheats.
+5. Clang compiles it, and [ModernGekko](https://github.com/ExpansionPak/ModernGekko) runs it.
+6. `recomp/assets.py` makes the maps, and the optional menu art, for the Android app.
+
+The on-device app does the same. `recomp/toolkit.py` packs what it needs, and its own versions of steps 1, 2, 4 and 6
+are in `overlay/.../dolphinemu/recomp`. After a PC build, `build.py test` checks that both give the same results.
+
+`launcher.py` runs `build.py` and edits the runtime's settings files. Its drawing is in `recomp/look.py`.
+
+`patches/` changes upstream files and `overlay/` adds new ones. To work on them, edit the source in
+`C:\tw\src`, then run `python build.py save-changes`. `python build.py test` runs the launcher's tests.
+
+## Licence
+
+GPL-3.0-or-later, see [LICENSE](LICENSE). Files with another SPDX line keep that licence. [CREDITS.md](CREDITS.md)
+lists the work this is built on.

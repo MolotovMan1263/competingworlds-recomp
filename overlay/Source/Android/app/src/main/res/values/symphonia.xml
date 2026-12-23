@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="symphonia_night">#0B1030</color>
+    <color name="symphonia_container">#EAF0F1</color>
+    <color name="symphonia_container_high">#DDE7E8</color>
+    <color name="symphonia_icon">#7A5428</color>
+
+    <style name="Theme.Symphonia.Home" parent="Theme.Dolphin.Main">
+        <item name="android:windowBackground">@color/symphonia_night</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+
+    <style name="Theme.Symphonia.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/symphonia_night</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_wanted</item>
+        <item name="postSplashScreenTheme">@style/Theme.Symphonia.Home</item>
+    </style>
+</resources>

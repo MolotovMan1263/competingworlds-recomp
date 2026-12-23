@@ -1,0 +1,505 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A window for everything on PC: choose your discs, build the game, change settings, play.
+
+    python launcher.py            (or double-click "Competing Worlds.cmd")
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from dataclasses import dataclass
+from pathlib import Path
+from tkinter import filedialog
+from typing import Callable
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from recomp import look, settings  # noqa: E402
+from recomp.disc import Disc, DiscError  # noqa: E402
+from recomp.gamepad import Gamepad  # noqa: E402
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+PYTHON = str(Path(sys.executable).with_name("python.exe")) if sys.executable.lower().endswith("pythonw.exe") else sys.executable
+# What build.py says when a step starts, what to show for it, and its part of the whole
+STEPS = [("Downloading", "Downloading the source code", 0.0, 0.12), ("Adding our", "Adding our changes", 0.12, 0.13),
+         ("Extracting", "Reading disc 1", 0.13, 0.18), ("Building the PC", "Building the runtime", 0.18, 0.55),
+         ("Recompiling", "Translating the game's code", 0.55, 0.58), ("Compiling", "Compiling the game's code", 0.58, 0.97)]
+KEYS = {"Up": "UP", "Down": "DOWN", "Left": "LEFT", "Right": "RIGHT", "Return": "RETURN", "BackSpace": "BACK", "Tab": "TAB",
+        "Shift_L": "LSHIFT", "Shift_R": "RSHIFT", "Control_L": "LCONTROL", "Control_R": "RCONTROL", "comma": "COMMA",
+        "period": "PERIOD", "slash": "SLASH", "semicolon": "SEMICOLON", "minus": "MINUS", "equal": "EQUALS",
+        "bracketleft": "LBRACKET", "bracketright": "RBRACKET", "apostrophe": "APOSTROPHE", "backslash": "BACKSLASH",
+        "Insert": "INSERT", "Delete": "DELETE", "Home": "HOME", "End": "END", "Prior": "PRIOR", "Next": "NEXT"}
+PAD_COMMANDS = {"Button A": "act", "Button B": "back", "Pad N": "up", "Pad S": "down", "Pad W": "left", "Pad E": "right",
+                "Left Y+": "up", "Left Y-": "down", "Left X-": "left", "Left X+": "right"}
+PAD_NAMES = {"Pad N": "D-pad up", "Pad S": "D-pad down", "Pad W": "D-pad left", "Pad E": "D-pad right",
+             "Left Y+": "LS up", "Left Y-": "LS down", "Left X-": "LS left", "Left X+": "LS right",
+             "Right Y+": "RS up", "Right Y-": "RS down", "Right X-": "RS left", "Right X+": "RS right",
+             "Shoulder L": "LB", "Shoulder R": "RB", "Trigger L": "LT", "Trigger R": "RT", "Thumb L": "LS click", "Thumb R": "RS click"}
+KEY_COMMANDS = {"Return": "act", "space": "act", "Escape": "back", "BackSpace": "back"}
+WAIT = 5000  # milliseconds to press something for a new button
+
+
+@dataclass
+class Row:
+    label: str
+    value: str = ""
+    act: Callable | None = None
+    hint: str = ""
+    ink: str = "teal"
+    middle: str = ""
+
+
+class Work:
+    """The build or the game, running next to the launcher. on_line and on_end are called from another thread."""
+
+    def __init__(self, command, log, on_line, on_end):
+        self.stopped = False
+        self.tail = []
+        self.process = subprocess.Popen(command, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                        encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
+                                        env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"})
+        threading.Thread(target=self._read, args=(log, on_line, on_end), daemon=True).start()
+
+    def _read(self, log, on_line, on_end):
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with open(log, "w", encoding="utf-8") as file:
+            for line in self.process.stdout:
+                file.write(line)
+                file.flush()
+                if line.strip():
+                    self.tail = [*self.tail[-30:], line.strip()]
+                    on_line(line.strip())
+        on_end(self, self.process.wait())
+
+    def stop(self):
+        self.stopped = True
+        if os.name == "nt":  # also ends the compilers it started
+            subprocess.run(["taskkill", "/PID", str(self.process.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+        else:
+            self.process.terminate()
+
+
+class Launcher:
+    def __init__(self, root, args):
+        self.root, self.args = root, args
+        self.work = Path(args.work).resolve()
+        self.art = self.work / "launcher-art"
+        self.settings = settings.Settings(self.work / "user", HERE / "config")
+        self.state_file = self.work / "state.json"
+        self.discs = {n: self.state().get(f"disc{n}") for n in (1, 2)}
+        self.problems = {}
+        self.page, self.at, self.message = "home", 0, ""
+        self.build = self.game = None
+        self.step, self.share, self.span, self.shown = "", 0.0, (0.0, 0.0), None
+        self.waiting = None  # the controls row that waits for a new button
+        self.pad, self.held = Gamepad(), set()
+        self.later = []  # results from other threads, handled in tick()
+        self.closed = False
+        root.title("Competing Worlds")
+        root.resizable(False, False)
+        self.canvas = tk.Canvas(root, width=look.WIDTH, height=look.HEIGHT, highlightthickness=0, bg="#0b1030")
+        self.canvas.pack()
+        self.look = look.Look(self.canvas, self.art)
+        root.iconphoto(True, self.look.icon)
+        self.spots = []
+        root.bind("<Key>", self.key)
+        self.canvas.bind("<Motion>", self.hover)
+        self.canvas.bind("<Button-1>", self.click)
+        self.canvas.bind("<Button-3>", lambda event: self.back())
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        if self.built and not self.look.disc:
+            threading.Thread(target=self.make_art, daemon=True).start()
+        self.draw()
+        self.tick()
+
+    # What is there
+
+    def state(self):
+        return json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
+
+    @property
+    def built(self):
+        return (self.work / "pc/moderngekko-run.exe").exists() and (self.work / "pcgame/gGQSEAF_recomp.dll").exists()
+
+    def disc_value(self, number):
+        path = self.discs[number]
+        if number in self.problems:
+            return self.problems[number], "red"
+        if path:
+            return (Path(path).name, "teal") if Path(path).exists() else ("The file is gone", "red")
+        return ("Already read", "teal") if number == 1 and self.built else ("Not chosen", "red")
+
+    # Pages: each returns its title and rows
+
+    def rows(self):
+        return getattr(self, f"page_{self.page}")()
+
+    def page_home(self):
+        if self.game:
+            first = Row("Playing", hint="The game is running.")
+        elif self.built:
+            first = Row("Play", act=self.play, hint="Start the game.")
+        else:
+            first = Row("Set up", act=lambda: self.go("discs"), hint="Choose your discs and build the game.")
+        return "", [first,
+                    Row("Discs", act=lambda: self.go("discs"), hint="Your disc files, and building the game."),
+                    Row("Display", act=lambda: self.go("display"), hint="Resolution, widescreen and frame rate."),
+                    Row("Controls", act=lambda: self.go("controls"), hint="Gamepad and keyboard buttons."),
+                    Row("Bonuses", act=lambda: self.go("bonuses"), hint="Grade Shop bonuses from the start."),
+                    Row("Cheats", act=lambda: self.go("cheats"), hint="All off unless you turn them on."),
+                    Row("Saves", act=self.open_saves, hint="Opens the folder with your saves."),
+                    Row("Quit", act=self.close)]
+
+    def page_discs(self):
+        rows = []
+        for n in (1, 2):
+            text, ink = self.disc_value(n)
+            rows.append(Row(f"Disc {n}", text, lambda n=n: self.choose(n), "Choose the ISO of your USA disc. It is only read, never changed.", ink))
+        if self.build:
+            rows.append(Row("Stop", f"{self.share:.0%}", self.build.stop, "Finished parts are kept, so you can go on later."))
+        elif self.built:
+            rows.append(Row("Build again", "Ready to play", self.start_build, "Only needed after an update. Finished parts are kept."))
+        else:
+            rows.append(Row("Build the game", act=self.start_build, hint="Done once. It takes a long time and about 10 GB on this drive."))
+        return "Discs", rows
+
+    def page_display(self):
+        s = self.settings
+
+        def resolution():
+            options = [r for r, _ in settings.RESOLUTIONS]
+            place = options.index(s.resolution) if s.resolution in options else -1
+            s.set_video("resolution", options[(place + 1) % len(options)])
+
+        def switch(label, name, default, hint):
+            on = s.switch(name, default)
+            return Row(label, "On" if on else "Off", lambda: s.set_switch(name, not on), hint)
+        return "Display", [
+            Row("Resolution", dict(settings.RESOLUTIONS).get(s.resolution, s.resolution), resolution,
+                "How finely the game is drawn. Lower it if the game runs slowly."),
+            Row("Full screen", "On" if s.fullscreen else "Off", lambda: s.set_video("fullscreen", "false" if s.fullscreen else "true"),
+                "Start in full screen."),
+            switch("Widescreen", "SymphoniaWidescreen", True, "Shows more of the world on a 16:9 screen."),
+            switch("60 fps overworld", "SymphoniaWorld60fps", False, "The original draws the overworld at 30."),
+            switch("Background blur", "SymphoniaBlur", True, "The original blurs distant scenery in towns and dungeons."),
+            switch("Skip the intro", "SymphoniaSkipIntro", True, "Goes straight to the title screen.")]
+
+    def page_controls(self):
+        rows = []
+        for i, (label, inputs) in enumerate(settings.CONTROLS):
+            pad, key = self.settings.control(inputs)
+            if self.waiting == i:
+                rows.append(Row(label, "Press...", lambda: None, "Press the new gamepad button or key. Esc keeps the old one.", "gold"))
+            else:
+                rows.append(Row(label, key.replace("RETURN", "Enter").capitalize(), lambda i=i: self.wait_for(i), "Select, then press a gamepad button or a key. "
+                                "Each control can have one of each.", middle=PAD_NAMES.get(pad, pad.replace("Button ", ""))))
+        rows.append(Row("Reset all", act=self.settings.reset_controls, hint="Goes back to the original buttons."))
+        return "Controls", rows
+
+    def page_bonuses(self):
+        s = self.settings
+        now = s.number("SymphoniaBonuses", -1)
+        off = now < 0
+
+        def put(value):
+            return lambda: s.set_number("SymphoniaBonuses", value)
+
+        def bit(label, value, hint):
+            return Row(label, "-" if off else "On" if now & value else "Off", None if off else put(now ^ value), hint)
+        place = next((i for i, (v, _) in enumerate(settings.EXP) if v == max(now, 0) & settings.EXP_MASK), 0)
+        following = settings.EXP[(place + 1) % len(settings.EXP)][0]
+        return "Bonuses", [
+            Row("Bonuses", "From the save" if off else "Set here", put(0 if off else -1),
+                "Set here: used in every game you load, and kept when you save. Use a spare slot to try them."),
+            Row("EXP", "-" if off else settings.EXP[place][1], None if off else put((now & ~settings.EXP_MASK) | following), "Experience from battles."),
+            bit("Extra Grade", settings.GRADE, "Doubles the Grade you gain or lose."),
+            bit("Hold 30 items", settings.ITEMS, "Raises the limit from 20 of each item."),
+            bit("More tension", settings.TENSION, "Tension builds up faster in battle."),
+            bit("Combo EXP", settings.COMBO, "Normal EXP drops to 1, but long combos pay far more.")]
+
+    def page_cheats(self):
+        s = self.settings
+        now = s.number("SymphoniaCheats", 0)
+
+        def bit(label, value, hint):
+            return Row(label, "On" if now & value else "Off", lambda: s.set_number("SymphoniaCheats", now ^ value), hint)
+        mask = settings.FEW | settings.MANY
+        place = next((i for i, (v, _) in enumerate(settings.ENEMIES) if v == now & mask), 0)
+        following = settings.ENEMIES[(place + 1) % len(settings.ENEMIES)][0]
+        return "Cheats", [
+            bit("Infinite HP", settings.CHEAT_HP, "One huge hit can still knock someone out."),
+            bit("Infinite TP", settings.CHEAT_TP, "Artes are free."),
+            bit("Full Unison gauge", settings.UNISON, "Unison Attack is always ready."),
+            bit("Save anywhere", settings.SAVE_ANYWHERE, "Use a spare slot: saving in an odd place could get you stuck."),
+            Row("Enemies", settings.ENEMIES[place][1], lambda: s.set_number("SymphoniaCheats", (now & ~mask) | following),
+                "How often you meet enemies, like Holy and Dark Bottles.")]
+
+    # Doing things
+
+    def go(self, page):
+        self.page, self.at, self.message, self.waiting = page, 0, "", None
+        self.draw()
+
+    def back(self):
+        if self.waiting is not None:
+            self.waiting = None
+            self.draw()
+        elif self.page != "home":
+            self.go("home")
+
+    def act(self):
+        row = self.rows()[1][self.at]
+        if not row.act:
+            return
+        self.message = ""
+        if self.game and self.page in ("display", "controls", "bonuses", "cheats"):
+            self.message = "Close the game first. It would overwrite your changes."
+        else:
+            row.act()
+        self.draw()
+
+    def choose(self, number):
+        if self.build:
+            self.message = "Stop the build first."
+            return
+        path = filedialog.askopenfilename(parent=self.root, title=f"Choose disc {number}",
+                                          filetypes=[("GameCube disc", "*.iso *.gcm"), ("All files", "*")])
+        if path:
+            self.take_disc(number, path)
+
+    def take_disc(self, number, path):
+        self.problems.pop(number, None)
+        try:
+            disc = Disc(path)
+            if disc.number != number:
+                raise DiscError(f"This is disc {disc.number}.")
+            disc.dol()
+        except (DiscError, OSError) as problem:
+            self.problems[number] = "Can't be used"
+            self.message = str(problem).replace(f"{path}: ", "").replace(path, "This file")
+            return
+        self.discs[number] = str(Path(path).resolve())
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.state_file.write_text(json.dumps({**self.state(), f"disc{number}": self.discs[number]}, indent=1))
+
+    def start_build(self):
+        if self.game:
+            self.message = "Close the game first."
+            return
+        if not self.discs[1] and not (self.work / "game/disc1/sys/main.dol").exists():
+            self.message = "Choose disc 1 first."
+            return
+        command = [PYTHON, str(HERE / "build.py"), "pc", "--work", str(self.work), *self.args.extra]
+        for n in (1, 2):
+            if self.discs[n]:
+                command += [f"--disc{n}", self.discs[n]]
+        self.step, self.share, self.span = "Starting", 0.0, (0.0, 0.0)
+        self.build = Work(command, self.work / "launcher-build.log", self.build_line, self.build_end)
+
+    def build_line(self, line):
+        for start, name, low, high in STEPS:
+            if line.startswith(f"== {start}"):
+                self.step, self.share, self.span = name, low, (low, high)
+        if part := re.match(r"\[(\d+)/(\d+)\]", line):
+            low, high = self.span
+            self.share = low + (high - low) * int(part[1]) / int(part[2])
+
+    def build_end(self, build, code):
+        if not code and not build.stopped:
+            self.step, self.share = "Making the menu art", 0.98
+            self.make_art()
+
+        def finish():
+            self.build = None
+            if build.stopped:
+                self.message = "Stopped. Finished parts are kept."
+            elif code:
+                reason = next((line for line in reversed(build.tail) if not line.startswith(("[", "ninja:"))), "")
+                self.message = f"{reason[:120]} Details: {self.work / 'launcher-build.log'}"
+            else:
+                self.message = "Done. Press Play on the first screen."
+        self.later.append(finish)
+
+    def make_art(self):
+        """Runs outside the window's thread. The game works without the art, so a problem here is only noted."""
+        try:
+            look.make(self.work / "game/disc1", self.art)
+            self.later.append(self.new_look)
+        except Exception as problem:
+            (self.work / "launcher-art.log").write_text(repr(problem))
+
+    def new_look(self):
+        self.look = look.Look(self.canvas, self.art)
+        self.root.iconphoto(True, self.look.icon)
+
+    def play(self):
+        if self.build:
+            self.message = "Wait until the build is done, or stop it."
+            return
+        command = [PYTHON, str(HERE / "build.py"), "play", "--work", str(self.work), *self.args.play]
+        self.game = Work(command, self.work / "launcher-play.log", lambda line: None, self.game_end)
+        if not self.discs[2]:
+            self.message = "Without disc 2 the game stops where it asks for it."
+
+    def game_end(self, game, code):
+        def finish():
+            self.game = None
+            self.settings.load()  # the game writes its settings when it closes
+            self.message = f"The game ended with a problem. Details: {self.work / 'launcher-play.log'}" if code else ""
+        self.later.append(finish)
+
+    def open_saves(self):
+        folder = self.work / "user/GC/USA/Card A"
+        folder.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            os.startfile(folder)
+        else:
+            subprocess.Popen(["xdg-open", folder])
+
+    def wait_for(self, index):
+        self.waiting, self.held = index, self.pad.pressed()
+
+        def give_up():
+            if self.waiting == index:
+                self.back()
+        self.root.after(WAIT, give_up)
+
+    def assign(self, **what):
+        self.settings.set_control(settings.CONTROLS[self.waiting][1], **what)
+        self.waiting = None
+        self.draw()
+
+    def close(self):
+        if self.build:
+            self.build.stop()
+        self.closed = True
+        self.root.destroy()
+
+    # Input
+
+    def key(self, event):
+        if self.waiting is None:
+            return self.command(KEY_COMMANDS.get(event.keysym, event.keysym.lower()))
+        name = KEYS.get(event.keysym) or (event.keysym.upper() if re.fullmatch(r"[A-Za-z0-9]|F\d+", event.keysym) else None)
+        if event.keysym == "space":
+            self.message = "Space is fast forward."
+        if event.keysym in ("Escape", "space"):
+            self.back()
+        elif name:
+            self.assign(key=name)
+
+    def command(self, what):
+        count = len(self.rows()[1])
+        half = (count + 1) // 2
+        if what == "act":
+            self.act()
+        elif what == "back":
+            self.back()
+        elif what in ("up", "down"):
+            self.at, self.message = (self.at + (1 if what == "down" else -1)) % count, ""
+            self.draw()
+        elif what in ("left", "right") and self.columns == 2:
+            self.at, self.message = min(self.at + (half if self.at < half else -half), count - 1), ""
+            self.draw()
+
+    def tick(self):
+        jobs, self.later = self.later, []
+        for job in jobs:
+            job()
+        if self.root.focus_get() is not None and not self.game:
+            held = self.pad.pressed()
+            new, self.held = held - self.held, held
+            if new and self.waiting is not None:
+                self.assign(pad=min(new))
+            elif command := next((PAD_COMMANDS[name] for name in new if name in PAD_COMMANDS), None):
+                self.command(command)
+        if self.closed:
+            return
+        progress = (self.step, round(self.share, 2)) if self.build else None
+        if jobs or progress != self.shown:
+            self.shown = progress
+            self.draw()
+        self.root.after(33, self.tick)
+
+    def spot(self, event):
+        return next((i for i, (x0, y0, x1, y1) in enumerate(self.spots) if x0 <= event.x < x1 and y0 <= event.y < y1), None)
+
+    def hover(self, event):
+        i = self.spot(event)
+        if i is not None and i != self.at and self.waiting is None:
+            self.at, self.message = i, ""
+            self.draw()
+
+    def click(self, event):
+        i = self.spot(event)
+        if i is not None and self.waiting is None:
+            self.at = i
+            self.act()
+        elif self.page != "home" and event.y < 90:
+            self.back()
+
+    # Drawing
+
+    @property
+    def columns(self):
+        return 2 if self.page in ("home", "controls") else 1
+
+    def draw(self):
+        if self.closed:
+            return
+        self.canvas.delete("all")
+        title, rows = self.rows()
+        self.at = min(self.at, len(rows) - 1)
+        per_column = (len(rows) + 1) // 2 if self.columns == 2 else len(rows)
+        home = self.page == "home"
+        if home:
+            self.look.home()
+            left, top, right, bottom = 40, 450, 580, 690
+        else:
+            self.look.sky()
+            self.look.text(50, 50, title, size="title")
+            left, top, right, bottom = 40, 96, 1240, 604
+        self.look.window(left, top, right, bottom)
+        wide = (right - left) / self.columns
+        self.spots = []
+        for i, row in enumerate(rows):
+            x, y = left + 46 + i // per_column * wide, top + 32 + i % per_column * 44
+            self.spots.append((x - 40, y - 22, x + wide - 50, y + 22))
+            if i == self.at:
+                self.look.cursor(x, y, wide * 0.4)
+            self.look.text(x, y, row.label, "white" if row.act else "grey")
+            if row.middle:
+                self.look.text(x + wide * 0.44, y, row.middle, "gold")
+            if row.value:
+                self.look.text(x + wide - 80, y, row.value, row.ink, right=True)
+        hint, ink = (self.message, "gold") if self.message else (rows[self.at].hint, "teal" if home else "white")
+        if home:
+            self.look.text(left + 46, bottom - 30, hint, ink, room=right - left - 60)
+            return
+        if self.page == "discs":
+            if self.look.poster:
+                self.canvas.create_image(right - 34, bottom - 20, image=self.look.poster, anchor="se")
+            if self.build:
+                self.look.text(left + 46, 300, f"{self.step}...", "gold")
+                self.look.bar(left + 46, 340, right - 300, self.share)
+        self.look.window(left, 618, right, 702)
+        self.look.text(left + 30, 660, hint, ink, room=right - left - 60)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                epilog="Other options are passed on to build.py when it builds the game.")
+    p.add_argument("--work", default="C:/tw" if os.name == "nt" else str(Path.home() / "competingworlds"), help="work folder, as in build.py")
+    p.add_argument("--play", nargs=argparse.REMAINDER, default=[], help="options for the game, last on the line")
+    args, args.extra = p.parse_known_args()
+    root = tk.Tk()
+    Launcher(root, args)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

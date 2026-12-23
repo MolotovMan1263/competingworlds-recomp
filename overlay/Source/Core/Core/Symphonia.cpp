@@ -1,0 +1,670 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "Core/Symphonia.h"
+
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <optional>
+
+#include "Common/Swap.h"
+#include "Core/Config/ConfigManager.h"
+#include "Core/Config/StaticRecompSettings.h"
+#include "Core/Config/MainSettings.h"
+#include "Core/Core.h"
+#include "Core/CoreTiming.h"
+#include "Core/HW/GPFifo.h"
+#include "Core/PowerPC/MMU.h"
+#include "Core/PowerPC/StaticRecomp/StaticRecompABI.h"
+#include "Core/System.h"
+
+namespace Symphonia
+{
+namespace
+{
+using PowerPC::MMU;
+
+struct Value
+{
+  u32 address;
+  u32 normal;
+  u32 wide;
+};
+
+constexpr u32 W640 = 0x44200000, W853 = 0x44555555, R4_3 = 0x3FAAAAAB, R16_9 = 0x3FE38E39;
+
+// From gamemasterplc's 16:9 Gecko code. The code changes that go with these are built into the
+// recompiled module by tools/patch-widescreen.py.
+constexpr Value MAIN_VALUES[] = {
+    {0x8035D88C, W640, W853},  {0x8035AE50, W640, W853},  {0x8035B728, W640, W853},
+    {0x8035BB18, W640, W853},  {0x8035C44C, W640, W853},  {0x8035B654, R4_3, R16_9},
+    {0x8035AFF8, R4_3, R16_9},
+};
+constexpr Value BATTLE_VALUES[] = {
+    {0x812936C0, W640, W853}, {0x81296024, R4_3, R16_9}, {0x81296320, W640, W853},
+    {0x81293D60, W640, W853}, {0x812939B8, W640, W853},
+};
+constexpr Value FIELD_VALUES[] = {{0x80C2D4E8, 0x3FB6DB6E, 0x3FF3CF38}};
+
+template <size_t N>
+void Apply(const Core::CPUThreadGuard& guard, const Value (&values)[N], bool wide)
+{
+  for (const Value& value : values)
+  {
+    // Only replace what is known, so nothing else that uses this memory can be damaged.
+    if (MMU::HostRead<u32>(guard, value.address) == (wide ? value.normal : value.wide))
+      MMU::HostWrite<u32>(guard, wide ? value.wide : value.normal, value.address);
+  }
+}
+
+// Read by the code that tools/patch-widescreen.py builds into the recompiled module. This spot is
+// after the last exception handler, which nothing uses.
+constexpr u32 WORLD_60FPS_FLAG = 0x800017FC;
+constexpr u32 WORLD_60FPS_ON = 0x36304650;
+constexpr u32 CHEAT_FLAGS = 0x800017F8;
+
+constexpr u32 SAVE_POINTER = 0x8035A768;
+constexpr u32 SAVE_SIZE = 8064;
+constexpr u32 SAVE_LLOYD_EXP = 0x2D0;
+constexpr u32 SAVE_ITEM_LIMIT = 7712;
+constexpr u32 SAVE_BONUSES = 7740;
+constexpr u32 SAVE_ORDER = 0xE9D;
+constexpr u32 SAVE_BATTLES = 0x1E3E;
+constexpr u32 SAVE_MEMBERS = 0x2B8;
+constexpr u32 SAVE_MEMBER_SIZE = 0x118;
+constexpr u32 GAME_MODE = 0x8035A762;
+constexpr u16 MODE_BATTLE = 0x89;
+constexpr u16 MODE_FIELD = 0x87;
+constexpr u16 MODE_WORLD = 0x8A;
+// Asking for a screen is done by writing its number without 0x80.
+constexpr u16 MODE_BOOT = 0, ASK_INTRO = 5, MODE_INTRO = 0x85;
+constexpr u32 SKIP_INTRO_LIMIT = 60 * 60;  // frames, in case something needs an answer
+std::atomic<bool> s_press_start = false;
+// The battle module's fighters. The party comes first, in party order.
+constexpr u32 FIGHTER_HP = 0x812DEF28;
+constexpr u32 FIGHTER_SIZE = 0x1BA0;
+constexpr u32 FIGHTER_STATS = 0x812DDEC8;  // pointer to: +0x20 max hp, +0x24 hp, +0x28 max tp, +0x2A tp
+constexpr u32 AFFECTION = 0x5A;            // from the start of a member
+constexpr u32 COOKING = 0xF4;              // 24 recipes, 8 is mastered
+constexpr u32 SAVE_GRADE = 0x1F28;         // hundredths
+constexpr u32 SAVE_BOTTLE = 0x1E23;        // 1 holy (fewer enemies), 2 dark (more)
+constexpr u32 SAVE_UNISON = 0x1E50;
+constexpr u32 AT_SAVE_POINT = 0x8035A73D;
+constexpr u32 SAVE_VISITED = 7672;  // 16 bytes for each world
+constexpr u32 PLACE = 0x802CB510;   // +0x1C world, +0x20 where to go next
+// The overworld module's state: +4 x, +8 z, +0x86894 camera direction. As in its own corner map
+// (0x80C0F848), x starts 3200 to the left and z runs the other way.
+constexpr u32 WORLD_POINTER = 0x80C893A8;
+constexpr s32 WORLD_WIDTH = 76800, WORLD_HEIGHT = 57600, WORLD_OFFSET = 3200;
+constexpr u32 MAX_FIGHTERS = 12;
+
+std::mutex s_status_mutex;
+Status s_status{};
+
+bool IsSymphonia()
+{
+  return SConfig::GetInstance().GetGameID() == "GQSEAF";
+}
+
+std::optional<u32> FindSave(const Core::CPUThreadGuard& guard)
+{
+  if (!IsSymphonia() || !MMU::HostIsRAMAddress(guard, SAVE_POINTER))
+    return std::nullopt;
+  const u32 save = MMU::HostRead<u32>(guard, SAVE_POINTER);
+  if (save < 0x80003100 || save > 0x81800000 - SAVE_SIZE || save % 4 != 0)
+    return std::nullopt;
+  // Zero on the title screen. A new game starts Lloyd at level 3, so he has some from the start.
+  // (Play time is still zero in the opening scene.)
+  if (MMU::HostRead<u32>(guard, save + SAVE_LLOYD_EXP) == 0)
+    return std::nullopt;
+  return save;
+}
+
+void WriteBonuses(const Core::CPUThreadGuard& guard, u32 save, u32 bonuses)
+{
+  // The other bits of this value aren't bonuses.
+  const u16 other = MMU::HostRead<u16>(guard, save + SAVE_BONUSES) & ~BONUS_MASK;
+  MMU::HostWrite<u16>(guard, static_cast<u16>(other | (bonuses & BONUS_MASK)),
+                      save + SAVE_BONUSES);
+  const u8 limit = (bonuses & BONUS_30_ITEMS) != 0 ? 30 : 20;
+  MMU::HostWrite<u8>(guard, limit, save + SAVE_ITEM_LIMIT);
+}
+
+void PutU16(Status& status, size_t at, u16 value)
+{
+  status[at] = static_cast<u8>(value >> 8);
+  status[at + 1] = static_cast<u8>(value);
+}
+
+void PutU32(Status& status, size_t at, u32 value)
+{
+  PutU16(status, at, static_cast<u16>(value >> 16));
+  PutU16(status, at + 2, static_cast<u16>(value));
+}
+
+void SaveWorldPosition(const Core::CPUThreadGuard& guard, Status& status)
+{
+  const u32 state = MMU::HostRead<u32>(guard, WORLD_POINTER);
+  if (state < 0x80003100 || state > 0x81700000 || state % 4 != 0)
+    return;
+  const float x = std::bit_cast<float>(MMU::HostRead<u32>(guard, state + 4));
+  const float z = std::bit_cast<float>(MMU::HostRead<u32>(guard, state + 8));
+  // Both are zero while the overworld loads.
+  if (!(std::abs(x) < 1000000.0f && std::abs(z) < 1000000.0f) || (x == 0.0f && z == 0.0f))
+    return;
+  const auto wrap = [](s32 value, s32 size) { return static_cast<u32>((value % size + size) % size); };
+  status[2] = 1;
+  PutU32(status, 276, wrap(static_cast<s32>(x) + WORLD_OFFSET, WORLD_WIDTH));
+  PutU32(status, 280, wrap(WORLD_OFFSET - static_cast<s32>(z), WORLD_HEIGHT));
+  PutU32(status, 284, MMU::HostRead<u32>(guard, state + 0x86894));
+}
+
+void SaveEnemies(const Core::CPUThreadGuard& guard, Status& status)
+{
+  u32 count = 0;
+  for (u32 i = 0; i < MAX_FIGHTERS && count < MAX_ENEMIES; ++i)
+  {
+    const u32 stats = MMU::HostRead<u32>(guard, FIGHTER_STATS + i * FIGHTER_SIZE);
+    if (stats < 0x80003100 || stats > 0x817FFF00 || stats % 4 != 0)
+      continue;
+    // Only enemies have a name here.
+    const u8 first = MMU::HostRead<u8>(guard, stats + 4);
+    const u32 max_hp = MMU::HostRead<u32>(guard, stats + 0x20);
+    const s32 hp = MMU::HostRead<s32>(guard, stats + 0x24);
+    if (first < 0x20 || first > 0x7E || max_hp == 0 || max_hp > 9999999)
+      continue;
+    const size_t to = 308 + count++ * 32;
+    for (u32 letter = 0; letter < 20; ++letter)
+      status[to + letter] = MMU::HostRead<u8>(guard, stats + 4 + letter);
+    PutU16(status, to + 20, MMU::HostRead<u16>(guard, stats + 0x1C));
+    PutU32(status, to + 24, std::min(static_cast<u32>(std::max(hp, 0)), max_hp));
+    PutU32(status, to + 28, max_hp);
+  }
+  status[275] = static_cast<u8>(count);
+}
+
+void SaveStatus(const Core::CPUThreadGuard& guard, bool battle_loaded, bool world_loaded)
+{
+  Status status{};
+  if (const std::optional<u32> save = FindSave(guard))
+  {
+    const auto copy = [&](size_t to, u32 from, u32 size) {
+      for (u32 i = 0; i < size; ++i)
+        status[to + i] = MMU::HostRead<u8>(guard, from + i);
+    };
+    status[0] = 1;
+    status[1] = battle_loaded && MMU::HostRead<u16>(guard, GAME_MODE) == MODE_BATTLE;
+    copy(4, *save, 4);
+    copy(8, *save + 4, 8);
+    copy(16, *save + SAVE_ORDER, 8);
+    for (u32 i = 0; i < 9; ++i)
+    {
+      const size_t to = 24 + i * 24;
+      const u32 member = *save + SAVE_MEMBERS + i * SAVE_MEMBER_SIZE;
+      copy(to, member, 12);
+      copy(to + 12, member + 0x10, 1);
+      copy(to + 14, member + 0x12, 4);
+      copy(to + 18, member + 0x36, 4);
+      copy(to + 22, *save + SAVE_BATTLES + i * 2, 2);
+    }
+    for (u32 i = 0; i < 9; ++i)
+      copy(256 + i * 2, *save + SAVE_MEMBERS + i * SAVE_MEMBER_SIZE + AFFECTION, 2);
+    if (status[1] != 0)
+    {
+      for (u32 i = 0; i < 4; ++i)
+        copy(240 + i * 4, FIGHTER_HP + i * FIGHTER_SIZE, 4);
+      SaveEnemies(guard, status);
+    }
+    const u8 world = MMU::HostRead<u8>(guard, PLACE + 0x1C);
+    if (world_loaded && world < 2 && MMU::HostRead<u16>(guard, GAME_MODE) == MODE_WORLD)
+    {
+      SaveWorldPosition(guard, status);
+      status[274] = world;
+      copy(288, *save + SAVE_VISITED + world * 16, 16);
+      copy(304, PLACE + 0x20, 2);
+    }
+  }
+  const std::lock_guard lock(s_status_mutex);
+  s_status = status;
+}
+
+void ApplyCheats(const Core::CPUThreadGuard& guard, bool battle_loaded)
+{
+  static u32 s_last = 0;
+  const u32 cheats = static_cast<u32>(Config::Get(Config::SYMPHONIA_CHEATS)) & 0xFF;
+  const u32 flags = cheats | (Config::Get(Config::SYMPHONIA_BLUR) ? 0 : FLAG_NO_BLUR);
+  if (MMU::HostRead<u32>(guard, CHEAT_FLAGS) != flags)
+    MMU::HostWrite<u32>(guard, flags, CHEAT_FLAGS);
+
+  const std::optional<u32> save = FindSave(guard);
+  if (!save)
+    return;
+  const u32 ended = s_last & ~cheats;
+  s_last = cheats;
+  const u16 mode = MMU::HostRead<u16>(guard, GAME_MODE);
+
+  if ((cheats & CHEAT_FEW_ENEMIES) != 0)
+    MMU::HostWrite<u8>(guard, 1, *save + SAVE_BOTTLE);
+  else if ((cheats & CHEAT_MANY_ENEMIES) != 0)
+    MMU::HostWrite<u8>(guard, 2, *save + SAVE_BOTTLE);
+  else if ((ended & (CHEAT_FEW_ENEMIES | CHEAT_MANY_ENEMIES)) != 0)
+    MMU::HostWrite<u8>(guard, 0, *save + SAVE_BOTTLE);
+
+  if ((cheats & CHEAT_UNISON) != 0)
+    MMU::HostWrite<u8>(guard, 200, *save + SAVE_UNISON);
+
+  // The game uses other values while it saves, so only turn "no" into "yes".
+  if (mode == MODE_FIELD || mode == MODE_WORLD)
+  {
+    if ((cheats & CHEAT_SAVE_ANYWHERE) != 0 && MMU::HostRead<u8>(guard, AT_SAVE_POINT) == 0)
+      MMU::HostWrite<u8>(guard, 1, AT_SAVE_POINT);
+    else if ((ended & CHEAT_SAVE_ANYWHERE) != 0 && MMU::HostRead<u8>(guard, AT_SAVE_POINT) == 1)
+      MMU::HostWrite<u8>(guard, 0, AT_SAVE_POINT);
+  }
+
+  if (!battle_loaded || mode != MODE_BATTLE || (cheats & (CHEAT_HP | CHEAT_TP)) == 0)
+    return;
+  for (u32 i = 0; i < 4; ++i)
+  {
+    if (MMU::HostRead<u8>(guard, *save + SAVE_ORDER + i) == 0)
+      break;
+    const u32 stats = MMU::HostRead<u32>(guard, FIGHTER_STATS + i * FIGHTER_SIZE);
+    if (stats < 0x80003100 || stats > 0x817FFF00 || stats % 4 != 0)
+      continue;
+    const s32 max_hp = MMU::HostRead<s32>(guard, stats + 0x20);
+    const s32 hp = MMU::HostRead<s32>(guard, stats + 0x24);
+    // Members who are down stay down, because standing up takes more than HP.
+    if (hp <= 0 || max_hp <= 0 || max_hp > 9999)
+      continue;
+    if ((cheats & CHEAT_HP) != 0 && hp < max_hp)
+      MMU::HostWrite<u32>(guard, static_cast<u32>(max_hp), stats + 0x24);
+    const u16 max_tp = MMU::HostRead<u16>(guard, stats + 0x28);
+    if ((cheats & CHEAT_TP) != 0 && max_tp <= 999)
+      MMU::HostWrite<u16>(guard, max_tp, stats + 0x2A);
+  }
+}
+
+// Runs the logos as fast as possible, then presses Start as soon as the intro movie begins. Asking
+// for the title screen directly crashes the game, because the movie screen prepares it. Only once:
+// the movie still plays when the title screen is left alone.
+void SkipIntro(const Core::CPUThreadGuard& guard)
+{
+  enum class Step
+  {
+    Start,
+    Logos,
+    Movie,
+    Done
+  };
+  static Step s_step = Step::Start;
+  static u64 s_ticks = 0;
+  static u32 s_frames = 0;
+  const u64 ticks = guard.GetSystem().GetCoreTiming().GetTicks();
+  if (ticks < s_ticks)
+    s_step = Step::Start;  // started again
+  s_ticks = ticks;
+  if (s_step == Step::Done)
+    return;
+
+  const u16 mode = MMU::HostRead<u16>(guard, GAME_MODE);
+  if (s_step == Step::Start)
+  {
+    if (!Config::Get(Config::SYMPHONIA_SKIP_INTRO) || mode != MODE_BOOT)
+    {
+      s_step = Step::Done;
+      return;
+    }
+    s_step = Step::Logos;
+    s_frames = 0;
+    Config::SetCurrent(Config::MAIN_EMULATION_SPEED, 0.0f);
+  }
+  ++s_frames;
+  if (mode == MODE_INTRO)
+    s_step = Step::Movie;
+
+  const bool waiting = s_step == Step::Movie ? mode == MODE_INTRO :
+                                               (mode == MODE_BOOT || mode == ASK_INTRO);
+  if (waiting && s_frames < SKIP_INTRO_LIMIT)
+  {
+    // Press and let go, because the game looks for new presses.
+    s_press_start = s_step == Step::Movie && s_frames % 8 < 4;
+    return;
+  }
+  s_press_start = false;
+  s_step = Step::Done;
+  Config::SetCurrent(Config::MAIN_EMULATION_SPEED, 1.0f);
+}
+}  // namespace
+
+void ApplyFrame(const Core::CPUThreadGuard& guard)
+{
+  if (!IsSymphonia())
+    return;
+  const bool wide = Config::Get(Config::SYMPHONIA_WIDESCREEN);
+  Apply(guard, MAIN_VALUES, wide);
+  const u32 world_60fps = Config::Get(Config::SYMPHONIA_WORLD_60FPS) ? WORLD_60FPS_ON : 0;
+  if (MMU::HostRead<u32>(guard, WORLD_60FPS_FLAG) != world_60fps)
+    MMU::HostWrite<u32>(guard, world_60fps, WORLD_60FPS_FLAG);
+  // The modules share their memory with other things, so check that each one is loaded.
+  const bool battle_loaded = MMU::HostRead<u32>(guard, 0x81201A44) == 0xC02436C0;
+  if (battle_loaded)
+    Apply(guard, BATTLE_VALUES, wide);
+  const bool world_loaded = MMU::HostRead<u32>(guard, 0x80C2B274) == 0x4B4D23B1;
+  if (world_loaded)
+    Apply(guard, FIELD_VALUES, wide);
+  SkipIntro(guard);
+  ApplyCheats(guard, battle_loaded);
+  static u32 s_frame = 0;
+  if (++s_frame % 8 != 0)
+    return;
+  SaveStatus(guard, battle_loaded, world_loaded);
+  const int bonuses = Config::Get(Config::SYMPHONIA_BONUSES);
+  if (bonuses >= 0)
+  {
+    if (const std::optional<u32> save = FindSave(guard))
+      WriteBonuses(guard, *save, static_cast<u32>(bonuses));
+  }
+}
+
+Status GetStatus()
+{
+  const std::lock_guard lock(s_status_mutex);
+  return s_status;
+}
+
+bool IsPressingStart()
+{
+  return s_press_start;
+}
+
+bool Give(Core::System& system, Gift gift)
+{
+  if (!Core::IsRunning(system))
+    return false;
+  const Core::CPUThreadGuard guard(system);
+  const std::optional<u32> save = FindSave(guard);
+  if (!save)
+    return false;
+  switch (gift)
+  {
+  case Gift::Gald:
+    MMU::HostWrite<u32>(guard, 99999999, *save);
+    return true;
+  case Gift::Grade:
+    MMU::HostWrite<u32>(guard, 999999, *save + SAVE_GRADE);
+    return true;
+  case Gift::Cooking:
+    for (u32 i = 0; i < 9; ++i)
+    {
+      for (u32 recipe = 0; recipe < 24; ++recipe)
+        MMU::HostWrite<u8>(guard, 8, *save + SAVE_MEMBERS + i * SAVE_MEMBER_SIZE + COOKING + recipe);
+    }
+    return true;
+  }
+  return false;
+}
+
+bool SetAffection(Core::System& system, u32 character, s32 value)
+{
+  if (character < 2 || character > 9 || !Core::IsRunning(system))
+    return false;
+  const Core::CPUThreadGuard guard(system);
+  const std::optional<u32> save = FindSave(guard);
+  if (!save)
+    return false;
+  MMU::HostWrite<u16>(guard, static_cast<u16>(std::clamp(value, 0, 9999)),
+                      *save + SAVE_MEMBERS + (character - 1) * SAVE_MEMBER_SIZE + AFFECTION);
+  return true;
+}
+
+s32 GetBonuses(Core::System& system)
+{
+  if (!Core::IsRunning(system))
+    return -1;
+  const Core::CPUThreadGuard guard(system);
+  const std::optional<u32> save = FindSave(guard);
+  if (!save)
+    return -1;
+  u32 bonuses = MMU::HostRead<u16>(guard, *save + SAVE_BONUSES) & BONUS_MASK;
+  if (MMU::HostRead<u8>(guard, *save + SAVE_ITEM_LIMIT) == 30)
+    bonuses |= BONUS_30_ITEMS;
+  return static_cast<s32>(bonuses);
+}
+
+bool SetBonuses(Core::System& system, u32 bonuses)
+{
+  if (!Core::IsRunning(system))
+    return false;
+  const Core::CPUThreadGuard guard(system);
+  const std::optional<u32> save = FindSave(guard);
+  if (!save)
+    return false;
+  WriteBonuses(guard, *save, bonuses);
+  return true;
+}
+
+namespace
+{
+u8* Ram(const CPUState& cpu, u32 address, u32 size)
+{
+  const u32 offset = address - 0x80000000u;
+  return cpu.ram && cpu.ram_size >= size && offset <= cpu.ram_size - size ? cpu.ram + offset : nullptr;
+}
+
+float LoadFloat(const u8* at)
+{
+  return std::bit_cast<float>(Common::swap32(at));
+}
+
+using Matrix = std::array<float, 12>;
+
+Matrix LoadMatrix(const u8* at)
+{
+  Matrix m;
+  for (size_t i = 0; i < m.size(); ++i)
+    m[i] = LoadFloat(at + i * 4);
+  return m;
+}
+
+// The SDK's PSMTXConcat: r5 = r3 * r4.
+bool MultiplyMatrices(CPUState& cpu)
+{
+  const u8* const a_at = Ram(cpu, cpu.gpr[3], 48);
+  const u8* const b_at = Ram(cpu, cpu.gpr[4], 48);
+  u8* const out = Ram(cpu, cpu.gpr[5], 48);
+  if (!a_at || !b_at || !out)
+    return false;
+
+  const Matrix a = LoadMatrix(a_at), b = LoadMatrix(b_at);
+  for (u32 row = 0; row < 3; ++row)
+  {
+    for (u32 column = 0; column < 4; ++column)
+    {
+      // Rounded after each step, as the console does.
+      float v = a[row * 4] * b[column];
+      v = static_cast<float>(double(a[row * 4 + 1]) * b[4 + column] + v);
+      v = static_cast<float>(double(a[row * 4 + 2]) * b[8 + column] + v);
+      if (column == 3)
+        v += a[row * 4 + 3];
+      const u32 bits = Common::swap32(std::bit_cast<u32>(v));
+      std::memcpy(out + (row * 4 + column) * 4, &bits, sizeof(bits));
+    }
+  }
+  cpu.downcount -= 51;
+  cpu.pc = cpu.lr;
+  return true;
+}
+
+void SendMatrixHeader(GPFifo::GPFifoManager& fifo, u32 slot)
+{
+  fifo.Write8(0x10);
+  fifo.Write32(0x000B0000 | (slot * 4 & 0xFFFF));
+}
+
+// The SDK's GXLoadPosMtxImm.
+bool LoadPositionMatrix(CPUState& cpu, GPFifo::GPFifoManager& fifo)
+{
+  const u8* const m = Ram(cpu, cpu.gpr[3], 48);
+  if (!m)
+    return false;
+  SendMatrixHeader(fifo, cpu.gpr[4]);
+  for (u32 i = 0; i < 12; ++i)
+    fifo.Write32(Common::swap32(m + i * 4));
+  cpu.downcount -= 40;
+  cpu.pc = cpu.lr;
+  return true;
+}
+
+// Falling snow. The game has 4096 flakes, and for each one it multiplies two matrices, loads the
+// result and starts a new primitive with one square in it. Here the corners are worked out
+// directly, so that the flakes can be sent together.
+bool DrawSnow(CPUState& cpu, GPFifo::GPFifoManager& fifo)
+{
+  constexpr u32 FLAKES = 4096, FLAKE_SIZE = 10, FLAKES_AT_ONCE = 64;
+  constexpr u32 VERTEX_FORMAT = 0x08700000;  // CP register 0x70: format 0, first part
+  // Position and texture coordinate of the corners.
+  constexpr s8 CORNERS[4][2] = {{-6, 6}, {6, 6}, {6, -6}, {-6, -6}};
+  constexpr u8 COORDS[4][2] = {{0, 192}, {15, 192}, {15, 207}, {0, 207}};
+  // Between two groups the game can be interrupted. It then comes back to the same place.
+  static bool s_started = false;
+
+  const u32 sda = cpu.gpr[13], sda2 = cpu.gpr[2], stack = cpu.gpr[1];
+  u32 index = cpu.gpr[29];
+  if (index == 0)
+    s_started = false;
+  else if (!s_started)
+    return false;
+
+  const u8* const flakes_at = Ram(cpu, sda - 31416, 4);
+  const u8* const gx_at = Ram(cpu, sda2 - 21176, 4);
+  u8* const seed_at = Ram(cpu, sda - 31936, 4);
+  const u8* const offsets_at = Ram(cpu, sda2 - 31684, 8);
+  const u8* const center_at = Ram(cpu, cpu.gpr[31], 16);
+  const u8* const view_at = Ram(cpu, cpu.gpr[27], 48);
+  const u8* const facing_at = Ram(cpu, stack + 64, 48);
+  if (!flakes_at || !gx_at || !seed_at || !offsets_at || !center_at || !view_at || !facing_at)
+    return false;
+  u8* const flakes = Ram(cpu, Common::swap32(flakes_at), FLAKES * FLAKE_SIZE);
+  const u8* const format_at = Ram(cpu, Common::swap32(gx_at) + 28, 4);
+  if (!flakes || !format_at)
+    return false;
+  const u32 format = Common::swap32(format_at);
+
+  if (index == 0)
+  {
+    // The first flake is ready to be drawn the game's way, with only its corners missing.
+    for (u32 i = 0; i < 4; ++i)
+    {
+      fifo.Write16(static_cast<u16>(CORNERS[i][0]));
+      fifo.Write16(static_cast<u16>(CORNERS[i][1]));
+      fifo.Write8(COORDS[i][0]);
+      fifo.Write8(COORDS[i][1]);
+    }
+    // The others have three floats for the position, and a matrix that changes nothing.
+    fifo.Write16(VERTEX_FORMAT >> 16);
+    fifo.Write32((format & ~0x1FFu) | 1 | (4 << 1));
+    SendMatrixHeader(fifo, 0);
+    for (u32 i = 0; i < 12; ++i)
+      fifo.Write32(i % 5 == 0 ? 0x3F800000 : 0);
+    s_started = true;
+    index = 1;
+  }
+
+  const Matrix view = LoadMatrix(view_at), facing = LoadMatrix(facing_at);
+  std::array<std::array<float, 3>, 4> corners;
+  for (u32 i = 0; i < 4; ++i)
+  {
+    std::array<float, 3> p;
+    for (u32 row = 0; row < 3; ++row)
+    {
+      p[row] = facing[row * 4] * CORNERS[i][0] + facing[row * 4 + 1] * CORNERS[i][1] +
+               facing[row * 4 + 3];
+    }
+    for (u32 row = 0; row < 3; ++row)
+    {
+      corners[i][row] = view[row * 4] * p[0] + view[row * 4 + 1] * p[1] + view[row * 4 + 2] * p[2] +
+                        view[row * 4 + 3];
+    }
+  }
+
+  u32 seed = Common::swap32(seed_at);
+  const auto random = [&seed] {
+    seed = seed * 1103515245 + 12345;
+    return seed >> 16 & 0x7FFF;
+  };
+  const auto to_s16 = [](float v) { return static_cast<s16>(static_cast<s32>(v)); };
+  const auto store = [](u8* at, s16 v) {
+    at[0] = static_cast<u8>(static_cast<u16>(v) >> 8);
+    at[1] = static_cast<u8>(v);
+  };
+  const auto load = [](const u8* at) { return static_cast<s16>(at[0] << 8 | at[1]); };
+  const float half = LoadFloat(offsets_at), height = LoadFloat(offsets_at + 4);
+
+  const u32 end = std::min(index + FLAKES_AT_ONCE, FLAKES);
+  fifo.Write8(0x80);
+  fifo.Write16(static_cast<u16>((end - index) * 4));
+  for (; index < end; ++index)
+  {
+    u8* const flake = flakes + index * FLAKE_SIZE;
+    if (flake[8] == 0)
+    {
+      // It has landed, so a new one starts above the middle of the view.
+      store(flake, to_s16(LoadFloat(center_at + 4) + (random() & 0x7FF) - half));
+      store(flake + 2, to_s16(LoadFloat(center_at + 8) + (random() & 0x7FF) - half));
+      store(flake + 4, to_s16(height + LoadFloat(center_at + 12)));
+      flake[8] = static_cast<u8>((random() & 15) + 3);
+    }
+    store(flake + 4, static_cast<s16>(load(flake + 4) - static_cast<s8>(flake[8])));
+    if (load(flake + 4) < 0)
+      flake[8] = 0;
+
+    const float x = load(flake), y = load(flake + 2), z = load(flake + 4);
+    std::array<float, 3> at;
+    for (u32 row = 0; row < 3; ++row)
+      at[row] = view[row * 4] * x + view[row * 4 + 1] * y + view[row * 4 + 2] * z;
+    for (u32 i = 0; i < 4; ++i)
+    {
+      for (u32 row = 0; row < 3; ++row)
+        fifo.Write32(std::bit_cast<u32>(at[row] + corners[i][row]));
+      fifo.Write8(COORDS[i][0]);
+      fifo.Write8(COORDS[i][1]);
+    }
+  }
+  seed = Common::swap32(seed);
+  std::memcpy(seed_at, &seed, sizeof(seed));
+
+  cpu.gpr[29] = index;
+  cpu.gpr[30] = index * FLAKE_SIZE;
+  cpu.downcount -= FLAKES_AT_ONCE * 40;
+  if (index == FLAKES)
+  {
+    fifo.Write16(VERTEX_FORMAT >> 16);
+    fifo.Write32(format);
+    s_started = false;
+    cpu.pc = 0x8002B17C;
+  }
+  return true;
+}
+}  // namespace
+
+bool RunNative(Core::System& system, CPUState& cpu)
+{
+  // None of these touch the guest's floating point registers, so they don't care whether the game
+  // has floating point turned on. It is off for a moment after a thread switch, and the snow has to
+  // be able to go on then: the recompiled code can't finish a group that was started here.
+  const bool plain_floats = (cpu.gqr[0] & 0x00070007) == 0;
+  switch (cpu.pc)
+  {
+  case PC_MATRIX_MULTIPLY:
+    return plain_floats && MultiplyMatrices(cpu);
+  case PC_LOAD_MATRIX:
+    return plain_floats && LoadPositionMatrix(cpu, system.GetGPFifo());
+  case PC_SNOW:
+    return DrawSnow(cpu, system.GetGPFifo());
+  default:
+    return false;
+  }
+}
+}  // namespace Symphonia

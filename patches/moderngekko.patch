@@ -1,0 +1,251 @@
+diff --git a/include/moderngekko/game.hpp b/include/moderngekko/game.hpp
+index aeafd0e..ce797f8 100644
+--- a/include/moderngekko/game.hpp
++++ b/include/moderngekko/game.hpp
+@@ -35,7 +35,8 @@ struct GameInspectResult
+   explicit operator bool() const { return metadata.has_value(); }
+ };
+ 
+-GameInspectResult InspectGame(const std::filesystem::path& root);
++// Hashing every asset reads the whole disc; skip it when only the DOL identity matters.
++GameInspectResult InspectGame(const std::filesystem::path& root, bool hash_assets = true);
+ std::optional<std::string> HashFileSha256(const std::filesystem::path& path);
+ std::optional<std::string> HashDirectorySha256(const std::filesystem::path& root);
+ }  // namespace moderngekko
+diff --git a/include/moderngekko/runtime.hpp b/include/moderngekko/runtime.hpp
+index 0adc855..cafc82e 100644
+--- a/include/moderngekko/runtime.hpp
++++ b/include/moderngekko/runtime.hpp
+@@ -74,6 +74,9 @@ struct RuntimeConfig
+   std::optional<std::string> window_title;
+   // Boot straight into a savestate instead of from the title screen.
+   std::optional<std::filesystem::path> load_state_path;
++  // Further discs of a multi-disc game (image, or an extracted disc's main.dol).
++  // They are inserted automatically when the game asks for a disc change.
++  std::vector<std::filesystem::path> extra_discs;
+   AutomationSettings automation;
+ };
+ 
+diff --git a/src/runtime/dolphin_runtime.cpp b/src/runtime/dolphin_runtime.cpp
+index f9b5405..2de8dfc 100644
+--- a/src/runtime/dolphin_runtime.cpp
++++ b/src/runtime/dolphin_runtime.cpp
+@@ -17,6 +17,7 @@
+ #include "Core/PowerPC/PowerPC.h"
+ #include "Core/PowerPC/StaticRecomp/StaticRecompModuleSource.h"
+ #include "Core/State.h"
++#include "Core/Symphonia.h"
+ #include "Core/System.h"
+ #include "DolphinNoGUI/Platform.h"
+ #include "InputCommon/ControllerInterface/Touch/InputOverrider.h"
+@@ -343,6 +344,11 @@ std::optional<RuntimeError> ApplyAutomationCommand(Runtime& runtime,
+     if (auto error = WriteAutomationMemory(command.address, command.data))
+       return error;
+     break;
++  case automation::CommandType::Bonuses:
++    if (command.size != 0)
++      Symphonia::SetBonuses(system, command.address);
++    std::ofstream(command.path) << Symphonia::GetBonuses(system) << '\n';
++    break;
+   case automation::CommandType::Stop:
+     runtime.RequestStop();
+     break;
+@@ -362,6 +368,7 @@ bool AutomationCommandNeedsReadyCore(automation::CommandType type)
+   case automation::CommandType::Screenshot:
+   case automation::CommandType::ReadMemory:
+   case automation::CommandType::WriteMemory:
++  case automation::CommandType::Bonuses:
+   case automation::CommandType::PadFrames:
+     return true;
+   case automation::CommandType::Pad:
+@@ -554,7 +561,7 @@ RuntimeCreateResult Runtime::Create(RuntimeConfig config) {
+         RuntimeError{RuntimeErrorCode::AlreadyActive,
+                      "only one ModernGekko runtime may be active per process"}};
+ 
+-  GameInspectResult inspected = InspectGame(config.game_root);
++  GameInspectResult inspected = InspectGame(config.game_root, false);
+   if (!inspected)
+     return {{}, RuntimeError{RuntimeErrorCode::InvalidGame, inspected.error}};
+ 
+@@ -687,7 +694,7 @@ RuntimeCreateResult Runtime::Create(RuntimeConfig config) {
+   }
+   Config::SetBase(Config::MAIN_AUDIO_BACKEND, impl->config.audio.backend);
+   if (impl->config.audio.mute)
+-    Config::SetBase(Config::MAIN_AUDIO_VOLUME, 0);
++    Config::SetCurrent(Config::MAIN_AUDIO_VOLUME, 0);  // this run only, never saved
+   Config::SetBase(Config::MAIN_INPUT_BACKGROUND_INPUT,
+                   impl->config.input.background_input);
+ 
+@@ -700,11 +707,14 @@ RuntimeCreateResult Runtime::Create(RuntimeConfig config) {
+     recomp_source = StaticRecompModuleSource::Attached(
+         reinterpret_cast<const StaticRecompModuleDesc *>(
+             impl->config.module.descriptor));
+-  recomp_source.host_call = &ModManager::HostCall;
+-  recomp_source.host_call_contains = &ModManager::HostCallContains;
+-  recomp_source.host_call_range_contains =
+-      &ModManager::HostCallRangeContains;
+-  recomp_source.host_call_user = impl->mods.get();
++  // The hook runs on every native dispatch, so only install it when mods exist.
++  if (impl->mods && !impl->mods->Empty()) {
++    recomp_source.host_call = &ModManager::HostCall;
++    recomp_source.host_call_contains = &ModManager::HostCallContains;
++    recomp_source.host_call_range_contains =
++        &ModManager::HostCallRangeContains;
++    recomp_source.host_call_user = impl->mods.get();
++  }
+   jit.SetStaticRecompModuleSource(std::move(recomp_source));
+ 
+   s_runtime_active = true;
+@@ -755,20 +765,24 @@ RuntimeRunResult Runtime::Run() {
+             RuntimeError{RuntimeErrorCode::InvalidState,
+                          "runtime is already running"}};
+ 
++  std::vector<std::string> disc_paths{PathToString(m_impl->metadata.main_dol)};
++  for (const auto& disc : m_impl->config.extra_discs)
++    disc_paths.push_back(PathToString(disc));
++  Config::SetBase(Config::MAIN_AUTO_DISC_CHANGE, disc_paths.size() > 1);
++
+   std::unique_ptr<BootParameters> boot;
+   {
+     std::lock_guard lock(s_runtime_mutex);
+     if (s_boot_session_data)
+       boot = BootParameters::GenerateFromFile(
+-          PathToString(m_impl->metadata.main_dol), std::move(*s_boot_session_data));
++          std::move(disc_paths), std::move(*s_boot_session_data));
+     else if (m_impl->config.load_state_path)
+       boot = BootParameters::GenerateFromFile(
+-          PathToString(m_impl->metadata.main_dol),
++          std::move(disc_paths),
+           BootSessionData(PathToString(*m_impl->config.load_state_path),
+                           DeleteSavestateAfterBoot::No));
+     else
+-      boot =
+-          BootParameters::GenerateFromFile(PathToString(m_impl->metadata.main_dol));
++      boot = BootParameters::GenerateFromFile(std::move(disc_paths));
+     s_boot_session_data.reset();
+   }
+   if (!boot) {
+diff --git a/src/runtime/game.cpp b/src/runtime/game.cpp
+index 85860a5..a6b824e 100644
+--- a/src/runtime/game.cpp
++++ b/src/runtime/game.cpp
+@@ -69,7 +69,7 @@ std::optional<std::string> HashDirectorySha256(const std::filesystem::path& root
+   return Sha256(std::move(manifest));
+ }
+ 
+-GameInspectResult InspectGame(const std::filesystem::path& input_root)
++GameInspectResult InspectGame(const std::filesystem::path& input_root, bool hash_assets)
+ {
+   std::error_code ec;
+   const auto root = std::filesystem::weakly_canonical(input_root, ec);
+@@ -143,10 +143,13 @@ GameInspectResult InspectGame(const std::filesystem::path& input_root)
+       return {{}, "can't hash files/_Main.rel"};
+     metadata.rel_sha256 = *rel_hash;
+   }
+-  const auto assets_hash = HashDirectorySha256(root / "files");
+-  if (!assets_hash)
+-    return {{}, "can't hash the files directory"};
+-  metadata.assets_sha256 = *assets_hash;
++  if (hash_assets)
++  {
++    const auto assets_hash = HashDirectorySha256(root / "files");
++    if (!assets_hash)
++      return {{}, "can't hash the files directory"};
++    metadata.assets_sha256 = *assets_hash;
++  }
+   return {std::move(metadata), {}};
+ }
+ }  // namespace moderngekko
+diff --git a/tools/automation_protocol.cpp b/tools/automation_protocol.cpp
+index 25f4167..3cdfe68 100644
+--- a/tools/automation_protocol.cpp
++++ b/tools/automation_protocol.cpp
+@@ -173,6 +173,8 @@ std::optional<CommandType> ParseCommandType(std::string_view value)
+     return CommandType::ReadMemory;
+   if (text == "write_memory")
+     return CommandType::WriteMemory;
++  if (text == "bonuses")
++    return CommandType::Bonuses;
+   if (text == "stop")
+     return CommandType::Stop;
+   return std::nullopt;
+@@ -499,6 +501,32 @@ bool ParseCommandFile(const std::filesystem::path& path, Command* command, std::
+     if (!ParseWriteMemoryCommand(values, &parsed, error))
+       return false;
+     break;
++  case CommandType::Bonuses:
++  {
++    // size says whether there is a value to set, which is then in address
++    const auto path_it = values.find("path");
++    const auto value_it = values.find("value");
++    if (path_it == values.end())
++    {
++      if (error)
++        *error = "bonuses requires path=<file>";
++      return false;
++    }
++    parsed.path = Trim(path_it->second);
++    if (value_it != values.end())
++    {
++      const auto value = ParseUnsigned(value_it->second);
++      if (!value)
++      {
++        if (error)
++          *error = "value must be an unsigned number";
++        return false;
++      }
++      parsed.address = static_cast<std::uint32_t>(*value);
++      parsed.size = 1;
++    }
++    break;
++  }
+   case CommandType::Pause:
+   case CommandType::Resume:
+   case CommandType::Stop:
+diff --git a/tools/automation_protocol.hpp b/tools/automation_protocol.hpp
+index 2396f01..138f0d9 100644
+--- a/tools/automation_protocol.hpp
++++ b/tools/automation_protocol.hpp
+@@ -23,6 +23,7 @@ enum class CommandType
+   Screenshot,
+   ReadMemory,
+   WriteMemory,
++  Bonuses,
+   Stop,
+ };
+ 
+diff --git a/tools/moderngekko_run.cpp b/tools/moderngekko_run.cpp
+index 722bd6d..cff10ca 100644
+--- a/tools/moderngekko_run.cpp
++++ b/tools/moderngekko_run.cpp
+@@ -161,7 +161,14 @@ int RunMain(int argc, char **argv) {
+     };
+     if (arg == "--game")
+       config.game_root = value("--game");
+-    else if (arg == "--module")
++    else if (arg == "--disc") {
++      std::filesystem::path disc = StringToPath(value("--disc"));
++      if (!std::filesystem::is_regular_file(disc)) {
++        std::cerr << "disc not found: " << PathToString(disc) << '\n';
++        return 2;
++      }
++      config.extra_discs.push_back(std::move(disc));
++    } else if (arg == "--module")
+       module_path = value("--module");
+     else if (arg == "--user-dir")
+       config.user_directory = value("--user-dir");
+@@ -286,7 +293,13 @@ int RunMain(int argc, char **argv) {
+   if (dol_changed)
+     std::cout << "Applied native DOL patches\n";
+ #endif
+-  const auto inspected = moderngekko::InspectGame(config.game_root);
++#ifdef MODERNGEKKO_REQUIRED_ASSETS_SHA256
++  constexpr bool hash_assets = true;
++#else
++  constexpr bool hash_assets = false;
++#endif
++  const auto inspected =
++      moderngekko::InspectGame(config.game_root, hash_assets);
+   if (!inspected) {
+     std::cerr << "invalid game: " << inspected.error << '\n';
+     return 2;

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package org.dolphinemu.dolphinemu.ui.home
+
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Copies saves in and out as .gci files, the format Dolphin uses on every system. */
+object SaveTransfer {
+    private const val NAME_AT = 8
+    private const val NAME_SIZE = 32
+    private const val BLOCKS_AT = 0x38
+    private const val BLOCK = 0x2000
+    const val LARGEST = 0x40 + 2043 * BLOCK
+
+    /** The save inside, or an exception that says in plain words why it can't be used. */
+    fun check(bytes: ByteArray): SaveSlot {
+        fun starts(text: String) = bytes.size >= text.length && String(bytes, 0, text.length, Charsets.US_ASCII) == text
+        require(!starts("GCSAVE") && !starts("DATELGC_SAVE")) { "Save it as a .gci file first. This is a different format." }
+        require(!starts("GQSP") && !starts("GQSJ")) { "This save is from another region. The game here is the USA version." }
+        require(starts("GQSEAF")) { "This isn't a Tales of Symphonia save (.gci)." }
+        val blocks = ((bytes[BLOCKS_AT].toInt() and 0xFF) shl 8) or (bytes[BLOCKS_AT + 1].toInt() and 0xFF)
+        require(blocks > 0 && bytes.size == 0x40 + blocks * BLOCK) { "This save file is incomplete." }
+        return requireNotNull(runCatching { SaveReader.parse(bytes) }.getOrNull()) { "This save file is damaged." }
+    }
+
+    /** The file name Dolphin gives this slot. */
+    fun fileName(slot: Int) = "AF-GQSE-TOS_%03d.gci".format(Locale.ROOT, slot - 1)
+
+    /** The file that holds a slot, whatever it is called. */
+    fun find(card: File, slot: Int): File? = card.listFiles { file -> file.name.endsWith(".gci", ignoreCase = true) }
+        .orEmpty().firstOrNull { file -> runCatching { SaveReader.readOne(file)?.number }.getOrNull() == slot }
+
+    /** Puts a save into [slot]. What is there now is kept as a backup. Only while the game isn't running. */
+    fun install(bytes: ByteArray, slot: Int, card: File, backups: File) {
+        check(bytes)
+        val moved = bytes.copyOf()
+        val name = "TOS_%03d".format(Locale.ROOT, slot - 1).toByteArray(Charsets.US_ASCII)
+        for (i in 0 until NAME_SIZE) moved[NAME_AT + i] = name.getOrElse(i) { 0 }
+        replace(moved, find(card, slot) ?: File(card, fileName(slot)), backups)
+    }
+
+    fun replace(bytes: ByteArray, target: File, backups: File) {
+        target.parentFile?.mkdirs()
+        if (target.exists()) {
+            backups.mkdirs()
+            val time = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
+            val kept = File(backups, target.name.removeSuffix(".gci") + "_$time.gci")
+            // Twice within a second: the first one is the older save, so keep that.
+            if (!kept.exists()) target.copyTo(kept)
+        }
+        // Write next to it first, so an interrupted copy can't leave half a save.
+        val fresh = File(target.parentFile, target.name + ".new")
+        fresh.writeBytes(bytes)
+        Files.move(fresh.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+}

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A wanted poster for a disc. Drawn for this app. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="109dp" android:height="153dp"
+    android:viewportWidth="109" android:viewportHeight="153">
+    <path android:fillColor="#E3D3A6" android:strokeColor="#B59A62" android:strokeWidth="2" android:pathData="M1,1 H108 V152 H1 Z"/>
+    <!-- WANTED -->
+    <path android:strokeColor="#6B4A2A" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M12,9 L16,23 L20,13 L24,23 L28,9 M31,23 L37,9 L42,23 M33,18 H40 M46,23 V9 L55,23 V9 M58,9 H69 M63.5,9 V23 M82,9 H73 V23 H82 M73,16 H80 M86,9 V23 C98,23 98,9 86,9"/>
+    <path android:strokeColor="#6B4A2A" android:strokeWidth="1.5" android:pathData="M10,29 H99 M10,33 H99"/>
+    <!-- The disc -->
+    <path android:fillColor="#9FB4D8" android:strokeColor="#3B3550" android:strokeWidth="2.5" android:pathData="M54.5,40 A36,36 0 1,1 54.49,40 Z"/>
+    <path android:fillColor="#C9D7EE" android:pathData="M54.5,76 L30,51 A35,35 0 0,1 47,42 Z"/>
+    <path android:fillColor="#E8C3D6" android:pathData="M54.5,76 L79,101 A35,35 0 0,1 62,110 Z"/>
+    <path android:fillColor="#E3D3A6" android:strokeColor="#3B3550" android:strokeWidth="2" android:pathData="M54.5,72 A6,6 0 1,1 54.49,72 Z"/>
+    <!-- Its face -->
+    <path android:fillColor="#FFFFFF" android:strokeColor="#3B3550" android:strokeWidth="2" android:pathData="M33,65 H48 A7.5,7.5 0 0,1 33,65 Z M61,65 H76 A7.5,7.5 0 0,1 61,65 Z"/>
+    <path android:fillColor="#3B3550" android:pathData="M42,65 A2.5,2.5 0 1,0 47,65 Z M70,65 A2.5,2.5 0 1,0 75,65 Z"/>
+    <path android:strokeColor="#3B3550" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M32,58 L48,61 M61,60 L77,55 M41,94 C50,98 60,97 69,89"/>
+    <!-- Small print -->
+    <path android:strokeColor="#8A6B45" android:strokeWidth="2.5" android:strokeLineCap="round"
+        android:pathData="M34,122 C38,119 41,125 45,122 S52,119 56,122 S64,125 68,121 S72,122 75,122 M13,132 C20,130 26,134 33,132 S50,130 58,132 S80,134 96,131 M13,141 C22,143 30,139 40,141 S60,143 70,140 S82,141 88,141"/>
+</vector>

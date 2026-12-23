@@ -1,0 +1,23 @@
+# Nothing made from a disc belongs here.
+*.iso
+*.gcm
+*.rvz
+*.ciso
+*.wbfs
+*.gci
+*.sav
+*.raw
+*.dol
+*.rel
+*.apk
+*.aab
+*.so
+*.dll
+*.exe
+*.png
+*.jpg
+*.bin
+*.keystore
+*.jks
+/work/
+__pycache__/

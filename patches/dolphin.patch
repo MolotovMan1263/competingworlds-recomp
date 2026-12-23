@@ -1,0 +1,1332 @@
+diff --git a/Source/Android/app/build.gradle.kts b/Source/Android/app/build.gradle.kts
+index 0a952a0..9ba423a 100644
+--- a/Source/Android/app/build.gradle.kts
++++ b/Source/Android/app/build.gradle.kts
+@@ -1,13 +1,11 @@
+ plugins {
+     alias(libs.plugins.android.application)
+     alias(libs.plugins.kotlin.serialization)
+-    alias(libs.plugins.androidx.baselineprofile)
+ }
+ 
+ @Suppress("UnstableApiUsage")
+ android {
+     compileSdk = 36
+-    ndkVersion = "29.0.14206865"
+ 
+     buildFeatures {
+         viewBinding = true
+@@ -34,8 +32,8 @@ android {
+     }
+ 
+     defaultConfig {
+-        applicationId = "org.dolphinemu.dolphinemu"
+-        minSdk = 24
++        applicationId = "org.competingworlds.recomp"
++        minSdk = 29
+         targetSdk = 36
+ 
+         versionCode = getBuildVersionCode()
+@@ -67,7 +65,7 @@ android {
+                 signingConfig = signingConfigs.getByName("release")
+             }
+ 
+-            resValue("string", "app_name_suffixed", "Dolphin Emulator")
++            resValue("string", "app_name_suffixed", "Competing Worlds")
+             isMinifyEnabled = true
+             isShrinkResources = true
+             proguardFiles(
+@@ -79,45 +77,34 @@ android {
+         // Signed by debug key disallowing distribution on Play Store.
+         // Attaches "debug" suffix to version and package name, allowing installation alongside the release build.
+         debug {
+-            resValue("string", "app_name_suffixed", "Dolphin Debug")
++            resValue("string", "app_name_suffixed", "Competing Worlds")
+             applicationIdSuffix = ".debug"
+             versionNameSuffix = "-debug"
+             isJniDebuggable = true
+         }
+     }
+ 
+-    externalNativeBuild {
+-        cmake {
+-            path = file("../../../CMakeLists.txt")
+-            version = "3.22.1+"
+-        }
+-    }
+     namespace = "org.dolphinemu.dolphinemu"
+ 
+-    defaultConfig {
+-        externalNativeBuild {
+-            cmake {
+-                arguments(
+-                    "-DANDROID_STL=c++_static",
+-                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+-                    "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
+-                    // , "-DENABLE_GENERIC=ON"
+-                )
+-                abiFilters("arm64-v8a", "x86_64") //, "armeabi-v7a", "x86"
+-
+-                // Uncomment the line below if you don't want to build the C++ unit tests
+-                //targets("main", "hook_impl", "main_hook", "gsl_alloc_hook", "file_redirect_hook")
+-            }
++    // Native libraries are built by build.py into src/main/jniLibs.
++    defaultConfig { ndk { abiFilters += "arm64-v8a" } }
++
++    testOptions {
++        unitTests {
++            isIncludeAndroidResources = true
++            all { it.systemProperty("symphonia.saves", System.getenv("SYMPHONIA_SAVES") ?: "") }
++            all { it.systemProperty("recomp.work", System.getenv("RECOMP_WORK") ?: "") }
++            all { it.systemProperty("symphonia.gameshot", System.getenv("SYMPHONIA_GAMESHOT") ?: "") }
+         }
+     }
+ 
+     packaging {
+         jniLibs.useLegacyPackaging = true
++        jniLibs.keepDebugSymbols += "**/*.so"
+     }
+ }
+ 
+ dependencies {
+-    baselineProfile(project(":benchmark"))
+     coreLibraryDesugaring(libs.desugar.jdk.libs)
+ 
+     implementation(libs.androidx.core.ktx)
+@@ -150,6 +137,10 @@ dependencies {
+     implementation(libs.kotlinx.coroutines.android)
+ 
+     implementation(libs.filepicker)
++
++    // Renders the home screen to images on the PC.
++    testImplementation("junit:junit:4.13.2")
++    testImplementation("org.robolectric:robolectric:4.16")
+ }
+ 
+ fun getGitVersion(): String {
+diff --git a/Source/Android/app/src/main/AndroidManifest.xml b/Source/Android/app/src/main/AndroidManifest.xml
+index 3218ed3..e00f6b4 100644
+--- a/Source/Android/app/src/main/AndroidManifest.xml
++++ b/Source/Android/app/src/main/AndroidManifest.xml
+@@ -53,18 +53,23 @@
+             tools:targetApi="29" />
+ 
+         <activity
+-            android:name=".ui.main.MainActivity"
++            android:name=".ui.home.HomeActivity"
+             android:exported="true"
+-            android:theme="@style/Theme.Dolphin.Splash.Main">
+-
+-            <!-- This intentfilter marks this Activity as the one that gets launched from Home screen. -->
++            android:screenOrientation="sensorLandscape"
++            android:configChanges="keyboard|keyboardHidden|navigation"
++            android:theme="@style/Theme.Symphonia.Splash">
+             <intent-filter>
+                 <action android:name="android.intent.action.MAIN" />
+-
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+         </activity>
+ 
++        <activity
++            android:name=".ui.main.MainActivity"
++            android:exported="true"
++            android:theme="@style/Theme.Dolphin.Splash.Main">
++        </activity>
++
+         <activity
+             android:name=".ui.main.TvMainActivity"
+             android:exported="true"
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/DolphinApplication.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/DolphinApplication.kt
+index 6b7596f..fa11aad 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/DolphinApplication.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/DolphinApplication.kt
+@@ -6,6 +6,8 @@ import android.app.Activity
+ import android.app.Application
+ import android.content.Context
+ import android.hardware.usb.UsbManager
++import androidx.appcompat.app.AppCompatDelegate
++import org.dolphinemu.dolphinemu.recomp.DeviceBuild
+ import org.dolphinemu.dolphinemu.utils.ActivityTracker
+ import org.dolphinemu.dolphinemu.utils.DirectoryInitialization
+ import org.dolphinemu.dolphinemu.utils.GCAdapter
+@@ -17,7 +19,9 @@ class DolphinApplication : Application() {
+     override fun onCreate() {
+         super.onCreate()
+         instance = this
++        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+         registerActivityLifecycleCallbacks(activityTracker)
++        DeviceBuild.get(this).publish()
+         System.loadLibrary("main")
+ 
+         val usbManager = getSystemService(USB_SERVICE) as UsbManager
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt
+index 2ead4b5..9211fd3 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt
+@@ -444,6 +444,32 @@ object NativeLibrary {
+     @JvmStatic
+     external fun IsGameMetadataValid(): Boolean
+ 
++    /** Grade Shop bonuses of the game in progress (see Core/Symphonia.h), or -1 if there is none. */
++    @JvmStatic
++    external fun GetSymphoniaBonuses(): Int
++
++    /** Reads a file from a disc image, or the main program for an empty name. Null if it can't be read. */
++    @JvmStatic
++    external fun ReadDiscFile(path: String, name: String): ByteArray?
++
++    /** Live party values, laid out as in Core/Symphonia.h. Doesn't stop the game. */
++    @JvmStatic
++    external fun GetSymphoniaStatus(): ByteArray
++
++    @JvmStatic
++    external fun SetSymphoniaBonuses(bonuses: Int): Boolean
++
++    /** Makes a lasting change to the game in progress (see Symphonia::Gift). */
++    @JvmStatic
++    external fun GiveSymphonia(gift: Int): Boolean
++
++    @JvmStatic
++    external fun SetSymphoniaAffection(character: Int, value: Int): Boolean
++
++    /** 1 is normal and 0 is as fast as possible. Isn't saved. */
++    @JvmStatic
++    external fun SetSymphoniaSpeed(speed: Float)
++
+     @JvmStatic
+     external fun GetGameAspectRatio(): Float
+ 
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt
+index 8a1d8ad..f9a708c 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt
+@@ -15,6 +15,7 @@ import android.view.KeyEvent
+ import android.view.MenuItem
+ import android.view.MotionEvent
+ import android.view.View
++import android.view.ViewGroup
+ import android.view.ViewGroup.MarginLayoutParams
+ import android.view.WindowManager
+ import android.widget.Toast
+@@ -58,6 +59,9 @@ import org.dolphinemu.dolphinemu.fragments.SaveLoadStateFragment
+ import org.dolphinemu.dolphinemu.fragments.SaveLoadStateFragment.SaveOrLoad
+ import org.dolphinemu.dolphinemu.overlay.InputOverlay
+ import org.dolphinemu.dolphinemu.overlay.InputOverlayPointer
++import org.dolphinemu.dolphinemu.ui.home.FastForward
++import org.dolphinemu.dolphinemu.ui.home.LowerScreen
++import org.dolphinemu.dolphinemu.ui.home.PauseFragment
+ import org.dolphinemu.dolphinemu.ui.main.MainPresenter
+ import org.dolphinemu.dolphinemu.ui.main.ThemeProvider
+ import org.dolphinemu.dolphinemu.utils.AfterDirectoryInitializationRunner
+@@ -76,6 +80,9 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+ 
+     private var menuVisible = false
+ 
++    /** Set while Symphonia's own pause menu is up, which pauses the game. */
++    private var pausedByMenu = false
++
+     var isActivityRecreated = false
+     private var paths: Array<String>? = null
+     private var riivolution = false
+@@ -181,7 +188,17 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+         }
+     }
+ 
++    /** Does nothing on a device with one screen. */
++    val lowerScreen by lazy { LowerScreen(this) }
++
++    override fun onStart() {
++        super.onStart()
++        FastForward.checkButton()
++        lowerScreen.start()
++    }
++
+     override fun onCreate(savedInstanceState: Bundle?) {
++        if (savedInstanceState == null) FastForward.reset()
+         ThemeHelper.setTheme(this)
+ 
+         super.onCreate(savedInstanceState)
+@@ -315,6 +332,8 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+     }
+ 
+     override fun onStop() {
++        FastForward.release()
++        lowerScreen.stop()
+         super.onStop()
+         settings.saveSettings()
+     }
+@@ -344,6 +363,8 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+     }
+ 
+     override fun onBackPressed() {
++        val pauseMenu = supportFragmentManager.findFragmentById(R.id.frame_menu) as? PauseFragment
++        if (pauseMenu?.back() == true) return
+         if (!closeSubmenu()) {
+             toggleMenu()
+         }
+@@ -390,6 +411,10 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+ 
+     private fun closeMenu(): Boolean {
+         menuVisible = false
++        if (pausedByMenu) {
++            pausedByMenu = false
++            handleMenuAction(MENU_ACTION_UNPAUSE_EMULATION)
++        }
+         return supportFragmentManager.popBackStackImmediate(
+             BACKSTACK_NAME_MENU,
+             FragmentManager.POP_BACK_STACK_INCLUSIVE
+@@ -399,6 +424,15 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+     private fun toggleMenu() {
+         if (!closeMenu()) {
+             // Removing the menu failed, so that means it wasn't visible. Add it.
++            if (usesPauseMenu()) {
++                setMenuWidth(ViewGroup.LayoutParams.MATCH_PARENT)
++                supportFragmentManager.beginTransaction()
++                    .add(R.id.frame_menu, PauseFragment())
++                    .addToBackStack(BACKSTACK_NAME_MENU)
++                    .commit()
++                onPauseMenuShown()
++                return
++            }
+             val fragment: Fragment = MenuFragment.newInstance()
+             supportFragmentManager.beginTransaction()
+                 .setCustomAnimations(
+@@ -414,15 +448,40 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+         }
+     }
+ 
++    private fun usesPauseMenu() =
++        NativeLibrary.IsGameMetadataValid() && NativeLibrary.GetCurrentGameID() == "GQSEAF"
++
++    private fun setMenuWidth(width: Int) {
++        binding.frameMenu.layoutParams = binding.frameMenu.layoutParams.apply { this.width = width }
++    }
++
++    /** Also called when Android recreates the activity with the menu open. */
++    fun onPauseMenuShown() {
++        FastForward.release()
++        menuVisible = true
++        if (pausedByMenu) return
++        pausedByMenu = true
++        setMenuWidth(ViewGroup.LayoutParams.MATCH_PARENT)
++        handleMenuAction(MENU_ACTION_PAUSE_EMULATION)
++    }
++
++    fun closePauseMenu() {
++        closeMenu()
++    }
++
++    fun refreshTouchButtons() {
++        emulationFragment?.refreshInputOverlay()
++    }
++
+     private fun setInsets() =
+         ViewCompat.setOnApplyWindowInsetsListener(binding.frameMenu) { v: View, windowInsets: WindowInsetsCompat ->
+             val cutInsets = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+             val mlpMenu = v.layoutParams as MarginLayoutParams
+             val menuWidth = resources.getDimensionPixelSize(R.dimen.menu_width)
+             if (ViewCompat.getLayoutDirection(v) == ViewCompat.LAYOUT_DIRECTION_LTR) {
+-                mlpMenu.width = cutInsets.left + menuWidth
++                if (!pausedByMenu) mlpMenu.width = cutInsets.left + menuWidth
+             } else {
+-                mlpMenu.width = cutInsets.right + menuWidth
++                if (!pausedByMenu) mlpMenu.width = cutInsets.right + menuWidth
+             }
+             NativeLibrary.SetObscuredPixelsTop(cutInsets.top)
+             NativeLibrary.SetObscuredPixelsLeft(cutInsets.left)
+@@ -543,6 +602,7 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+     // Gets button presses
+     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+         if (!menuVisible) {
++            if (usesPauseMenu() && FastForward.takeKey(event)) return true
+             if (ControllerInterface.dispatchKeyEvent(event)) {
+                 return true
+             }
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
+index 8edd5bd..94d049e 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
+@@ -95,7 +95,7 @@ enum class BooleanSetting(
+         false
+     ),
+     MAIN_SYNC_GPU(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "SyncGPU", false),
+-    MAIN_FAST_DISC_SPEED(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "FastDiscSpeed", false),
++    MAIN_FAST_DISC_SPEED(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "FastDiscSpeed", true),
+     MAIN_OVERCLOCK_ENABLE(
+         Settings.FILE_DOLPHIN,
+         Settings.SECTION_INI_CORE,
+@@ -120,11 +120,35 @@ enum class BooleanSetting(
+         "EnableCustomRTC",
+         false
+     ),
++    SYMPHONIA_WORLD_60FPS(
++        Settings.FILE_DOLPHIN,
++        Settings.SECTION_INI_CORE,
++        "SymphoniaWorld60fps",
++        false
++    ),
++    SYMPHONIA_BLUR(
++        Settings.FILE_DOLPHIN,
++        Settings.SECTION_INI_CORE,
++        "SymphoniaBlur",
++        true
++    ),
++    SYMPHONIA_SKIP_INTRO(
++        Settings.FILE_DOLPHIN,
++        Settings.SECTION_INI_CORE,
++        "SymphoniaSkipIntro",
++        true
++    ),
++    SYMPHONIA_WIDESCREEN(
++        Settings.FILE_DOLPHIN,
++        Settings.SECTION_INI_CORE,
++        "SymphoniaWidescreen",
++        true
++    ),
+     MAIN_AUTO_DISC_CHANGE(
+         Settings.FILE_DOLPHIN,
+         Settings.SECTION_INI_CORE,
+         "AutoDiscChange",
+-        false
++        true
+     ),
+     MAIN_ALLOW_SD_WRITES(
+         Settings.FILE_DOLPHIN,
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/IntSetting.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/IntSetting.kt
+index 1802357..1352650 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/IntSetting.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/IntSetting.kt
+@@ -62,7 +62,7 @@ enum class IntSetting(
+         Settings.FILE_DOLPHIN,
+         Settings.SECTION_INI_ANDROID,
+         "InterfaceThemeMode",
+-        -1
++        2 /* MODE_NIGHT_YES */
+     ),
+     MAIN_LAST_PLATFORM_TAB(
+         Settings.FILE_DOLPHIN,
+@@ -101,6 +101,7 @@ enum class IntSetting(
+         6
+     ),
+     GFX_MSAA(Settings.FILE_GFX, Settings.SECTION_GFX_SETTINGS, "MSAA", 1),
++    SYMPHONIA_CHEATS(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "SymphoniaCheats", 0),
+     GFX_EFB_SCALE(Settings.FILE_GFX, Settings.SECTION_GFX_SETTINGS, "InternalResolution", 1),
+     GFX_SHADER_COMPILATION_MODE(
+         Settings.FILE_GFX,
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/ui/SettingsFragmentPresenter.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/ui/SettingsFragmentPresenter.kt
+index 78e36f7..6977abf 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/ui/SettingsFragmentPresenter.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/ui/SettingsFragmentPresenter.kt
+@@ -1138,7 +1138,7 @@ class SettingsFragmentPresenter(
+                 emuCoresValues = R.array.emuCoresValuesX86_64
+             }
+ 
+-            4 -> {
++            4, 6 -> {
+                 emuCoresEntries = R.array.emuCoresEntriesARM64
+                 emuCoresValues = R.array.emuCoresValuesARM64
+             }
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/utils/DirectoryInitialization.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/utils/DirectoryInitialization.kt
+index 6d83254..6101674 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/utils/DirectoryInitialization.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/utils/DirectoryInitialization.kt
+@@ -350,7 +350,7 @@ object DirectoryInitialization {
+         }
+ 
+         if (IntSetting.MAIN_INTERFACE_THEME_MODE.int != preferences.getInt(
+-                ThemeHelper.CURRENT_THEME_MODE, AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
++                ThemeHelper.CURRENT_THEME_MODE, AppCompatDelegate.MODE_NIGHT_YES
+             )
+         ) {
+             preferences.edit {
+diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/utils/ThemeHelper.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/utils/ThemeHelper.kt
+index 2aa2122..ac711cb 100644
+--- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/utils/ThemeHelper.kt
++++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/utils/ThemeHelper.kt
+@@ -49,7 +49,7 @@ object ThemeHelper {
+ 
+     private fun setThemeMode(activity: AppCompatActivity) {
+         val themeMode = PreferenceManager.getDefaultSharedPreferences(activity.applicationContext)
+-            .getInt(CURRENT_THEME_MODE, AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
++            .getInt(CURRENT_THEME_MODE, AppCompatDelegate.MODE_NIGHT_YES)
+         activity.delegate.localNightMode = themeMode
+         val windowController = WindowCompat.getInsetsController(
+             activity.window,
+diff --git a/Source/Android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml b/Source/Android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+index fefddc1..f27b1f1 100644
+--- a/Source/Android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
++++ b/Source/Android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+@@ -1,6 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+-    <background android:drawable="@color/ic_launcher_background"/>
+-    <foreground android:drawable="@drawable/ic_dolphin_launcher"/>
+-    <monochrome android:drawable="@drawable/ic_dolphin_silhouette"/>
+-</adaptive-icon>
+\ No newline at end of file
++    <background android:drawable="@color/symphonia_icon"/>
++    <foreground android:drawable="@drawable/ic_wanted"/>
++</adaptive-icon>
+diff --git a/Source/Android/app/src/main/res/values-night/dolphin_colors.xml b/Source/Android/app/src/main/res/values-night/dolphin_colors.xml
+index 39e5ccc..595c040 100644
+--- a/Source/Android/app/src/main/res/values-night/dolphin_colors.xml
++++ b/Source/Android/app/src/main/res/values-night/dolphin_colors.xml
+@@ -1,31 +1,33 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+     <!-- Generated by https://material-foundation.github.io/material-theme-builder/ -->
+-    <color name="dolphin_primary">#9ECAFF</color>
+-    <color name="dolphin_onPrimary">#003258</color>
+-    <color name="dolphin_primaryContainer">#00497D</color>
+-    <color name="dolphin_onPrimaryContainer">#D1E4FF</color>
+-    <color name="dolphin_secondary">#BBC7DB</color>
+-    <color name="dolphin_onSecondary">#253140</color>
+-    <color name="dolphin_secondaryContainer">#3B4858</color>
+-    <color name="dolphin_onSecondaryContainer">#D7E3F7</color>
+-    <color name="dolphin_tertiary">#D6BEE4</color>
+-    <color name="dolphin_onTertiary">#3B2948</color>
+-    <color name="dolphin_tertiaryContainer">#523F5F</color>
+-    <color name="dolphin_onTertiaryContainer">#F2DAFF</color>
++    <color name="dolphin_primary">#EBBB52</color>
++    <color name="dolphin_onPrimary">#3A2A00</color>
++    <color name="dolphin_primaryContainer">#5A4300</color>
++    <color name="dolphin_onPrimaryContainer">#FFE3A6</color>
++    <color name="dolphin_secondary">#B4BDE0</color>
++    <color name="dolphin_onSecondary">#141B40</color>
++    <color name="dolphin_secondaryContainer">#28325F</color>
++    <color name="dolphin_onSecondaryContainer">#DDE2F6</color>
++    <color name="dolphin_tertiary">#8FC3FF</color>
++    <color name="dolphin_onTertiary">#00315B</color>
++    <color name="dolphin_tertiaryContainer">#123F8C</color>
++    <color name="dolphin_onTertiaryContainer">#D6E7FF</color>
+     <color name="dolphin_error">#FFB4AB</color>
+     <color name="dolphin_errorContainer">#93000A</color>
+     <color name="dolphin_onError">#690005</color>
+     <color name="dolphin_onErrorContainer">#FFDAD6</color>
+-    <color name="dolphin_background">#1A1C1E</color>
+-    <color name="dolphin_onBackground">#E2E2E6</color>
+-    <color name="dolphin_surface">#1A1C1E</color>
+-    <color name="dolphin_onSurface">#E2E2E6</color>
+-    <color name="dolphin_surfaceVariant">#43474E</color>
+-    <color name="dolphin_onSurfaceVariant">#C3C7CF</color>
+-    <color name="dolphin_outline">#8D9199</color>
+-    <color name="dolphin_inverseOnSurface">#1A1C1E</color>
+-    <color name="dolphin_inverseSurface">#E2E2E6</color>
+-    <color name="dolphin_inversePrimary">#0061A4</color>
++    <color name="dolphin_background">#0D1233</color>
++    <color name="dolphin_onBackground">#F1ECDD</color>
++    <color name="dolphin_surface">#0D1233</color>
++    <color name="dolphin_onSurface">#F1ECDD</color>
++    <color name="dolphin_surfaceVariant">#28325F</color>
++    <color name="dolphin_onSurfaceVariant">#B4BDE0</color>
++    <color name="dolphin_outline">#7C86B4</color>
++    <color name="dolphin_inverseOnSurface">#0D1233</color>
++    <color name="dolphin_inverseSurface">#F1ECDD</color>
++    <color name="dolphin_inversePrimary">#7A5A00</color>
+     <color name="dolphin_shadow">#000000</color>
++    <color name="symphonia_container">#161D45</color>
++    <color name="symphonia_container_high">#1F2856</color>
+ </resources>
+diff --git a/Source/Android/app/src/main/res/values/arrays.xml b/Source/Android/app/src/main/res/values/arrays.xml
+index d919edb..5cded27 100644
+--- a/Source/Android/app/src/main/res/values/arrays.xml
++++ b/Source/Android/app/src/main/res/values/arrays.xml
+@@ -27,11 +27,13 @@
+         <item>0</item>
+     </integer-array>
+     <string-array name="emuCoresEntriesARM64">
++        <item>@string/recompiled_game_code</item>
+         <item>@string/jit_recompiler_arm64</item>
+         <item>@string/cached_interpreter_slower</item>
+         <item>@string/interpreter_slowest</item>
+     </string-array>
+     <integer-array name="emuCoresValuesARM64">
++        <item>6</item>
+         <item>4</item>
+         <item>5</item>
+         <item>0</item>
+diff --git a/Source/Android/app/src/main/res/values/strings.xml b/Source/Android/app/src/main/res/values/strings.xml
+index 4e618c9..3424f8d 100644
+--- a/Source/Android/app/src/main/res/values/strings.xml
++++ b/Source/Android/app/src/main/res/values/strings.xml
+@@ -384,6 +384,7 @@
+     <!-- Advanced Settings -->
+     <string name="advanced_submenu">Advanced</string>
+     <string name="cpu_options">CPU Options</string>
++    <string name="recompiled_game_code" translatable="false">Recompiled game code (recommended)</string>
+     <string name="cpu_core">CPU Core</string>
+     <string name="mmu_enable">Enable MMU</string>
+     <string name="mmu_enable_description">Enables the Memory Management Unit. Needed for some games, but may reduce performance.</string>
+diff --git a/Source/Android/app/src/main/res/values/themes.xml b/Source/Android/app/src/main/res/values/themes.xml
+index efd994a..337e997 100644
+--- a/Source/Android/app/src/main/res/values/themes.xml
++++ b/Source/Android/app/src/main/res/values/themes.xml
+@@ -37,6 +37,11 @@
+         <item name="colorSurfaceVariant">@color/dolphin_surfaceVariant</item>
+         <item name="colorOnSurfaceVariant">@color/dolphin_onSurfaceVariant</item>
+         <item name="colorOutline">@color/dolphin_outline</item>
++        <item name="colorSurfaceContainerLowest">@color/symphonia_container</item>
++        <item name="colorSurfaceContainerLow">@color/symphonia_container</item>
++        <item name="colorSurfaceContainer">@color/symphonia_container</item>
++        <item name="colorSurfaceContainerHigh">@color/symphonia_container_high</item>
++        <item name="colorSurfaceContainerHighest">@color/symphonia_container_high</item>
+         <item name="colorOnSurfaceInverse">@color/dolphin_inverseOnSurface</item>
+         <item name="colorSurfaceInverse">@color/dolphin_inverseSurface</item>
+         <item name="colorPrimaryInverse">@color/dolphin_inversePrimary</item>
+diff --git a/Source/Android/build.gradle.kts b/Source/Android/build.gradle.kts
+index 5682b2f..bdee461 100644
+--- a/Source/Android/build.gradle.kts
++++ b/Source/Android/build.gradle.kts
+@@ -2,8 +2,6 @@
+ plugins {
+     alias(libs.plugins.android.application) apply false
+     alias(libs.plugins.android.library) apply false
+-    alias(libs.plugins.android.test) apply false
+-    alias(libs.plugins.androidx.baselineprofile) apply false
+ }
+ 
+ buildscript {
+diff --git a/Source/Android/jni/AchievementAdapter.cpp b/Source/Android/jni/AchievementAdapter.cpp
+index 40d6e8e..b1eec1f 100644
+--- a/Source/Android/jni/AchievementAdapter.cpp
++++ b/Source/Android/jni/AchievementAdapter.cpp
+@@ -10,6 +10,7 @@
+ #include "jni/AndroidCommon/AndroidCommon.h"
+ #include "jni/AndroidCommon/IDCache.h"
+ 
++#ifdef USE_RETRO_ACHIEVEMENTS
+ extern "C" {
+ 
+ JNIEXPORT void JNICALL
+@@ -56,3 +57,24 @@ Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_shutdown
+ }
+ 
+ }  // extern "C"
++#else
++extern "C" {
++JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_init(JNIEnv*, jclass)
++{
++}
++JNIEXPORT jboolean JNICALL Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_login(JNIEnv*, jclass, jstring)
++{
++  return JNI_FALSE;
++}
++JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_logout(JNIEnv*, jclass)
++{
++}
++JNIEXPORT jboolean JNICALL Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_isHardcoreModeActive(JNIEnv*, jclass)
++{
++  return JNI_FALSE;
++}
++JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_shutdown(JNIEnv*, jclass)
++{
++}
++}  // extern "C"
++#endif
+diff --git a/Source/Android/jni/CMakeLists.txt b/Source/Android/jni/CMakeLists.txt
+index a15eb5c..d57f424 100644
+--- a/Source/Android/jni/CMakeLists.txt
++++ b/Source/Android/jni/CMakeLists.txt
+@@ -34,6 +34,7 @@ add_library(main SHARED
+   RiivolutionPatches.cpp
+   SkylanderConfig.cpp
+   WiiUtils.cpp
++  ${CMAKE_SOURCE_DIR}/GXRuntime/src/core/cpu_exception.c
+ )
+ 
+ target_link_libraries(main
+diff --git a/Source/Android/jni/MainAndroid.cpp b/Source/Android/jni/MainAndroid.cpp
+index a5048e0..ce97035 100644
+--- a/Source/Android/jni/MainAndroid.cpp
++++ b/Source/Android/jni/MainAndroid.cpp
+@@ -13,6 +13,7 @@
+ #include <vector>
+ 
+ #include <EGL/egl.h>
++#include <dlfcn.h>
+ #include <android/log.h>
+ #include <android/native_window_jni.h>
+ #include <fmt/format.h>
+@@ -33,6 +34,7 @@
+ #include "Common/Version.h"
+ #include "Common/WindowSystemInfo.h"
+ 
++#include "Core/Config/MainSettings.h"
+ #include "Core/Achievements/AchievementManager.h"
+ #include "Core/Boot/Boot.h"
+ #include "Core/Boot/BootManager.h"
+@@ -47,11 +49,16 @@
+ #include "Core/Host.h"
+ #include "Core/PowerPC/JitInterface.h"
+ #include "Core/PowerPC/PowerPC.h"
++#include "Core/PowerPC/StaticRecomp/StaticRecompModuleSource.h"
+ #include "Core/State.h"
++#include "Core/Symphonia.h"
+ #include "Core/System.h"
+ 
+ #include "DiscIO/Blob.h"
++#include "DiscIO/DiscExtractor.h"
++#include "DiscIO/DiscUtils.h"
+ #include "DiscIO/Enums.h"
++#include "DiscIO/Filesystem.h"
+ #include "DiscIO/RiivolutionParser.h"
+ #include "DiscIO/ScrubbedBlob.h"
+ #include "DiscIO/Volume.h"
+@@ -250,6 +257,86 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_PauseEmulati
+                  override_achievement_restrictions);
+ }
+ 
++JNIEXPORT jint JNICALL
++Java_org_dolphinemu_dolphinemu_NativeLibrary_GetSymphoniaBonuses(JNIEnv*, jclass)
++{
++  return Symphonia::GetBonuses(Core::System::GetInstance());
++}
++
++JNIEXPORT jboolean JNICALL
++Java_org_dolphinemu_dolphinemu_NativeLibrary_GiveSymphonia(JNIEnv*, jclass, jint gift)
++{
++  return Symphonia::Give(Core::System::GetInstance(), static_cast<Symphonia::Gift>(gift));
++}
++
++JNIEXPORT jboolean JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_SetSymphoniaAffection(
++    JNIEnv*, jclass, jint character, jint value)
++{
++  return Symphonia::SetAffection(Core::System::GetInstance(), static_cast<u32>(character), value);
++}
++
++JNIEXPORT void JNICALL
++Java_org_dolphinemu_dolphinemu_NativeLibrary_SetSymphoniaSpeed(JNIEnv*, jclass, jfloat speed)
++{
++  Config::SetCurrent(Config::MAIN_EMULATION_SPEED, speed);
++}
++
++// Reads a file from a disc image of any format. An empty name means the main program.
++JNIEXPORT jbyteArray JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_ReadDiscFile(
++    JNIEnv* env, jclass, jstring jpath, jstring jname)
++{
++  const std::unique_ptr<DiscIO::Volume> volume = DiscIO::CreateVolume(GetJString(env, jpath));
++  if (!volume)
++    return nullptr;
++  const std::string name = GetJString(env, jname);
++  const DiscIO::Partition partition = volume->GetGamePartition();
++  std::vector<u8> data;
++  if (name.empty())
++  {
++    const std::optional<u64> offset = DiscIO::GetBootDOLOffset(*volume, partition);
++    const std::optional<u32> size =
++        offset ? DiscIO::GetBootDOLSize(*volume, partition, *offset) : std::nullopt;
++    if (!size || *size > 0x2000000)
++      return nullptr;
++    data.resize(*size);
++    if (!volume->Read(*offset, data.size(), data.data(), partition))
++      return nullptr;
++  }
++  else
++  {
++    const DiscIO::FileSystem* const files = volume->GetFileSystem(partition);
++    const std::unique_ptr<DiscIO::FileInfo> file = files ? files->FindFileInfo(name) : nullptr;
++    if (!file || file->IsDirectory() || file->GetSize() > 0x2000000)
++      return nullptr;
++    data.resize(file->GetSize());
++    if (DiscIO::ReadFile(*volume, partition, file.get(), data.data(), data.size()) != data.size())
++      return nullptr;
++  }
++  const jbyteArray result = env->NewByteArray(static_cast<jsize>(data.size()));
++  if (result)
++  {
++    env->SetByteArrayRegion(result, 0, static_cast<jsize>(data.size()),
++                            reinterpret_cast<const jbyte*>(data.data()));
++  }
++  return result;
++}
++
++JNIEXPORT jbyteArray JNICALL
++Java_org_dolphinemu_dolphinemu_NativeLibrary_GetSymphoniaStatus(JNIEnv* env, jclass)
++{
++  const Symphonia::Status status = Symphonia::GetStatus();
++  const jbyteArray result = env->NewByteArray(static_cast<jsize>(status.size()));
++  env->SetByteArrayRegion(result, 0, static_cast<jsize>(status.size()),
++                          reinterpret_cast<const jbyte*>(status.data()));
++  return result;
++}
++
++JNIEXPORT jboolean JNICALL
++Java_org_dolphinemu_dolphinemu_NativeLibrary_SetSymphoniaBonuses(JNIEnv*, jclass, jint bonuses)
++{
++  return Symphonia::SetBonuses(Core::System::GetInstance(), static_cast<u32>(bonuses));
++}
++
+ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_StopEmulation(JNIEnv*, jclass)
+ {
+   Core::Stop(Core::System::GetInstance());
+@@ -521,7 +608,9 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_Initialize(J
+   UICommon::Init();
+   UICommon::InitControllers(WindowSystemInfo(WindowSystemType::Android, nullptr, nullptr, nullptr));
+ 
++#ifdef USE_RETRO_ACHIEVEMENTS
+   AchievementManager::GetInstance().Init(nullptr);
++#endif
+ }
+ 
+ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_ReportStartToAnalytics(JNIEnv*,
+@@ -546,8 +635,23 @@ static float GetRenderSurfaceScale(JNIEnv* env)
+   return env->CallStaticFloatMethod(native_library_class, get_render_surface_scale_method);
+ }
+ 
++// The recompiled game code was built on this device, or is packaged next to this library.
++static std::string GetRecompModulePath()
++{
++  if (const char* built = std::getenv("RECOMP_MODULE"))
++    return built;
++  Dl_info info{};
++  if (!dladdr(reinterpret_cast<void*>(&GetRecompModulePath), &info) || !info.dli_fname)
++    return {};
++  const std::string self = info.dli_fname;
++  return self.substr(0, self.find_last_of('/') + 1) + "libgGQSEAF_recomp.so";
++}
++
+ static void Run(JNIEnv* env, std::unique_ptr<BootParameters>&& boot, bool riivolution)
+ {
++  Core::System::GetInstance().GetJitInterface().SetStaticRecompModuleSource(
++      StaticRecompModuleSource::Dynamic(GetRecompModulePath()));
++
+   if (riivolution && std::holds_alternative<BootParameters::Disc>(boot->parameters))
+   {
+     const std::string& riivolution_dir = File::GetUserPath(D_RIIVOLUTION_IDX);
+diff --git a/Source/Android/settings.gradle.kts b/Source/Android/settings.gradle.kts
+index 1c44ac6..1b869c4 100644
+--- a/Source/Android/settings.gradle.kts
++++ b/Source/Android/settings.gradle.kts
+@@ -31,4 +31,3 @@ dependencyResolutionManagement {
+ }
+ 
+ include(":app")
+-include(":benchmark")
+diff --git a/Source/Core/Core/CMakeLists.txt b/Source/Core/Core/CMakeLists.txt
+index f30654c..d75f90e 100644
+--- a/Source/Core/Core/CMakeLists.txt
++++ b/Source/Core/Core/CMakeLists.txt
+@@ -556,6 +556,8 @@ add_library(core
+   NetPlay/NetworkCaptureLogger.cpp
+   NetPlay/NetworkCaptureLogger.h
+   Cheats/PatchEngine.cpp
++  Symphonia.cpp
++  Symphonia.h
+   Cheats/PatchEngine.h
+   PowerPC/BreakPoints.cpp
+   PowerPC/BreakPoints.h
+diff --git a/Source/Core/Core/Cheats/PatchEngine.cpp b/Source/Core/Core/Cheats/PatchEngine.cpp
+index 128301d..e228496 100644
+--- a/Source/Core/Core/Cheats/PatchEngine.cpp
++++ b/Source/Core/Core/Cheats/PatchEngine.cpp
+@@ -34,6 +34,7 @@
+ #include "Core/Cheats/GeckoCodeConfig.h"
+ #include "Core/PowerPC/MMU.h"
+ #include "Core/PowerPC/PowerPC.h"
++#include "Core/Symphonia.h"
+ #include "Core/System.h"
+ #include "VideoCommon/OnScreenDisplay.h"
+ 
+@@ -346,6 +347,8 @@ bool ApplyFramePatches(Core::System& system)
+   ApplyPatches(guard, s_on_frame);
+   ApplyMemoryPatches(guard, s_on_frame_memory);
+ 
++  Symphonia::ApplyFrame(guard);
++
+   // Run the Gecko code handler
+   Gecko::RunCodeHandler(guard);
+   ActionReplay::RunAllActive(guard);
+diff --git a/Source/Core/Core/Config/MainSettings.cpp b/Source/Core/Core/Config/MainSettings.cpp
+index cddac14..7a7982b 100644
+--- a/Source/Core/Core/Config/MainSettings.cpp
++++ b/Source/Core/Core/Config/MainSettings.cpp
+@@ -208,7 +208,7 @@ const Info<bool> MAIN_SYNC_GPU{{System::Main, "Core", "SyncGPU"}, false};
+ const Info<int> MAIN_SYNC_GPU_MAX_DISTANCE{{System::Main, "Core", "SyncGpuMaxDistance"}, 200000};
+ const Info<int> MAIN_SYNC_GPU_MIN_DISTANCE{{System::Main, "Core", "SyncGpuMinDistance"}, -200000};
+ const Info<float> MAIN_SYNC_GPU_OVERCLOCK{{System::Main, "Core", "SyncGpuOverclock"}, 1.0f};
+-const Info<bool> MAIN_FAST_DISC_SPEED{{System::Main, "Core", "FastDiscSpeed"}, false};
++const Info<bool> MAIN_FAST_DISC_SPEED{{System::Main, "Core", "FastDiscSpeed"}, true};
+ const Info<bool> MAIN_LOW_DCBZ_HACK{{System::Main, "Core", "LowDCBZHack"}, false};
+ const Info<bool> MAIN_FLOAT_EXCEPTIONS{{System::Main, "Core", "FloatExceptions"}, false};
+ const Info<bool> MAIN_DIVIDE_BY_ZERO_EXCEPTIONS{{System::Main, "Core", "DivByZeroExceptions"},
+@@ -266,7 +266,11 @@ const Info<u32> MAIN_CUSTOM_RTC_VALUE{{System::Main, "Core", "CustomRTCValue"},
+                                       (30 * 365 + 7) * 24 * 60 * 60};
+ const Info<DiscIO::Region> MAIN_FALLBACK_REGION{{System::Main, "Core", "FallbackRegion"},
+                                                 GetDefaultRegion()};
++#ifdef ANDROID
++const Info<bool> MAIN_AUTO_DISC_CHANGE{{System::Main, "Core", "AutoDiscChange"}, true};
++#else
+ const Info<bool> MAIN_AUTO_DISC_CHANGE{{System::Main, "Core", "AutoDiscChange"}, false};
++#endif
+ const Info<bool> MAIN_ALLOW_SD_WRITES{{System::Main, "Core", "WiiSDCardAllowWrites"}, true};
+ const Info<bool> MAIN_ENABLE_SAVESTATES{{System::Main, "Core", "EnableSaveStates"}, false};
+ const Info<bool> MAIN_REAL_WII_REMOTE_REPEAT_REPORTS{
+diff --git a/Source/Core/Core/Config/StaticRecompSettings.cpp b/Source/Core/Core/Config/StaticRecompSettings.cpp
+index 653deac..cb83341 100644
+--- a/Source/Core/Core/Config/StaticRecompSettings.cpp
++++ b/Source/Core/Core/Config/StaticRecompSettings.cpp
+@@ -8,4 +8,10 @@ const Info<bool> MAIN_STATICRECOMP_MODULE{{System::Main, "Core", "StaticRecompMo
+ const Info<u32> MAIN_STATICRECOMP_IDLE_PC{{System::Main, "Core", "StaticRecompIdlePC"}, 0};
+ const Info<std::string> MAIN_STATICRECOMP_FALLBACK_RANGES{
+     {System::Main, "Core", "StaticRecompFallbackRanges"}, ""};
++const Info<bool> SYMPHONIA_WIDESCREEN{{System::Main, "Core", "SymphoniaWidescreen"}, true};
++const Info<bool> SYMPHONIA_WORLD_60FPS{{System::Main, "Core", "SymphoniaWorld60fps"}, false};
++const Info<bool> SYMPHONIA_BLUR{{System::Main, "Core", "SymphoniaBlur"}, true};
++const Info<bool> SYMPHONIA_SKIP_INTRO{{System::Main, "Core", "SymphoniaSkipIntro"}, true};
++const Info<int> SYMPHONIA_CHEATS{{System::Main, "Core", "SymphoniaCheats"}, 0};
++const Info<int> SYMPHONIA_BONUSES{{System::Main, "Core", "SymphoniaBonuses"}, -1};
+ }  // namespace Config
+diff --git a/Source/Core/Core/Config/StaticRecompSettings.h b/Source/Core/Core/Config/StaticRecompSettings.h
+index fbfccca..5d586d6 100644
+--- a/Source/Core/Core/Config/StaticRecompSettings.h
++++ b/Source/Core/Core/Config/StaticRecompSettings.h
+@@ -8,4 +8,11 @@ namespace Config
+ extern const Info<bool> MAIN_STATICRECOMP_MODULE;
+ extern const Info<u32> MAIN_STATICRECOMP_IDLE_PC;
+ extern const Info<std::string> MAIN_STATICRECOMP_FALLBACK_RANGES;
++extern const Info<bool> SYMPHONIA_WIDESCREEN;
++extern const Info<bool> SYMPHONIA_WORLD_60FPS;
++extern const Info<bool> SYMPHONIA_BLUR;
++extern const Info<bool> SYMPHONIA_SKIP_INTRO;
++extern const Info<int> SYMPHONIA_CHEATS;
++// Grade Shop bonuses to use in every game, or -1 to leave what the save has. For the PC launcher.
++extern const Info<int> SYMPHONIA_BONUSES;
+ }  // namespace Config
+diff --git a/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp b/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
+index 87cdcba..ffbc678 100644
+--- a/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
++++ b/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
+@@ -3,6 +3,9 @@
+ 
+ #include "Core/HW/GCMemcard/GCMemcardDirectory.h"
+ 
++#include <map>
++#include <ctime>
++#include <array>
+ #include <algorithm>
+ #include <chrono>
+ #include <cstring>
+@@ -12,6 +15,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include <fmt/chrono.h>
+ #include <fmt/format.h>
+ 
+ #include "Common/Assert.h"
+@@ -42,13 +46,14 @@ static const char* MC_HDR = "MC_SYSTEM_AREA";
+ static std::string GenerateDefaultGCIFilename(const Memcard::DEntry& entry,
+                                               bool card_encoding_is_shift_jis)
+ {
+-  const auto string_decoder = card_encoding_is_shift_jis ? SHIFTJISToUTF8 : CP1252ToUTF8;
+-  const auto strip_null = [](const std::string_view& s) {
+-    const auto offset = s.find('\0');
+-    if (offset == std::string_view::npos)
+-      return s;
+-    return s.substr(0, offset);
++  const auto string_decoder = [card_encoding_is_shift_jis](const std::string_view text) {
++    // Plain ASCII is the same in every encoding. Android can't convert the others and returns "",
++    // which would give every new save the same name.
++    if (std::ranges::all_of(text, [](char c) { return static_cast<unsigned char>(c) < 0x80; }))
++      return std::string(text);
++    return card_encoding_is_shift_jis ? SHIFTJISToUTF8(text) : CP1252ToUTF8(text);
+   };
++  const auto strip_null = [](const std::string& s) { return s.substr(0, s.find('\0')); };
+ 
+   const std::string_view makercode(reinterpret_cast<const char*>(entry.m_makercode.data()),
+                                    entry.m_makercode.size());
+@@ -617,6 +622,49 @@ bool GCMemcardDirectory::SetUsedBlocks(int save_index)
+   return true;
+ }
+ 
++// Copies the save file that is about to be replaced into GC/Backups, and keeps the newest ones.
++static void BackUpSave(const std::string& path)
++{
++  constexpr size_t KEEP = 10;
++  if (!File::Exists(path))
++    return;
++  std::string name;
++  SplitPath(path, nullptr, &name, nullptr);
++  const std::string folder = File::GetUserPath(D_GCUSER_IDX) + "Backups" DIR_SEP;
++  if (!File::CreateFullPath(folder))
++    return;
++
++  std::vector<std::string> old;
++  for (const File::FSTEntry& entry : File::ScanDirectoryTree(folder, false).children)
++  {
++    if (!entry.isDirectory && entry.virtualName.starts_with(name + "_") &&
++        entry.virtualName.ends_with(".gci"))
++    {
++      old.push_back(entry.virtualName);
++    }
++  }
++  std::ranges::sort(old);
++
++  // One save can be written in several goes. The first copy has the complete old save.
++  static std::map<std::string, std::chrono::steady_clock::time_point> s_last;
++  const auto now = std::chrono::steady_clock::now();
++  const auto last = s_last.find(path);
++  const bool same_save = last != s_last.end() && now - last->second < std::chrono::seconds(10);
++  s_last[path] = now;
++  if (same_save)
++    return;
++
++  const std::time_t time = std::time(nullptr);
++  const std::string copy = fmt::format("{}{}_{:%Y%m%d-%H%M%S}.gci", folder, name, *std::localtime(&time));
++  if (!File::CopyRegularFile(path, copy))
++  {
++    WARN_LOG_FMT(EXPANSIONINTERFACE, "Failed to back up {} to {}", path, copy);
++    return;
++  }
++  for (size_t i = 0; i + KEEP <= old.size(); ++i)
++    File::Delete(folder + old[i]);
++}
++
+ void GCMemcardDirectory::FlushToFile()
+ {
+   std::unique_lock l(m_write_mutex);
+@@ -656,7 +704,22 @@ void GCMemcardDirectory::FlushToFile()
+           }
+           save.m_filename = default_save_name;
+         }
++        if (save.m_gci_header.m_gamecode == std::array<u8, 4>{'G', 'Q', 'S', 'E'})
++          BackUpSave(save.m_filename);
+         File::IOFile gci(save.m_filename, "wb");
++        if (!gci && File::Exists(save.m_filename))
++        {
++          // On Android a save copied in over USB can belong to someone else: readable, but not
++          // writable. Move it aside and write a new file. The old one is kept.
++          const std::string aside = save.m_filename + ".readonly";
++          File::Delete(aside, File::IfAbsentBehavior::NoConsoleWarning);
++          if (File::Rename(save.m_filename, aside))
++          {
++            gci.Open(save.m_filename, "wb");
++            if (!gci)
++              File::Rename(aside, save.m_filename);
++          }
++        }
+         if (gci)
+         {
+           gci.WriteBytes(&save.m_gci_header, Memcard::DENTRY_SIZE);
+diff --git a/Source/Core/Core/HW/GCPadEmu.cpp b/Source/Core/Core/HW/GCPadEmu.cpp
+index dff7965..e5ee73b 100644
+--- a/Source/Core/Core/HW/GCPadEmu.cpp
++++ b/Source/Core/Core/HW/GCPadEmu.cpp
+@@ -197,6 +197,34 @@ void GCPad::LoadDefaults(const ControllerInterface& ciface)
+ 
+   // Triforce Coin
+   m_triforce->SetControlExpression(2, "pulse(`Android/0/Device Sensors:Accel Down` > 15, 0.1)");
++
++  // The default device is a gamepad if one is present (built-in controls included).
++  // Names that a given gamepad doesn't have simply read as not pressed.
++  m_buttons->SetControlExpression(0, "`Button A`");
++  m_buttons->SetControlExpression(1, "`Button B`");
++  m_buttons->SetControlExpression(2, "`Button X`");
++  m_buttons->SetControlExpression(3, "`Button Y`");
++  m_buttons->SetControlExpression(4, "`Button R1`");  // Z
++  m_buttons->SetControlExpression(5, "`Start`");
++  m_dpad->SetControlExpression(0, "`Axis 16-`|`Up`");
++  m_dpad->SetControlExpression(1, "`Axis 16+`|`Down`");
++  m_dpad->SetControlExpression(2, "`Axis 15-`|`Left`");
++  m_dpad->SetControlExpression(3, "`Axis 15+`|`Right`");
++  m_main_stick->SetControlExpression(0, "`Axis 1-`");
++  m_main_stick->SetControlExpression(1, "`Axis 1+`");
++  m_main_stick->SetControlExpression(2, "`Axis 0-`");
++  m_main_stick->SetControlExpression(3, "`Axis 0+`");
++  m_c_stick->SetControlExpression(0, "`Axis 14-`");
++  m_c_stick->SetControlExpression(1, "`Axis 14+`");
++  m_c_stick->SetControlExpression(2, "`Axis 11-`");
++  m_c_stick->SetControlExpression(3, "`Axis 11+`");
++  m_main_stick->SetCalibrationFromGate(ControllerEmu::RoundStickGate(1.0));
++  m_c_stick->SetCalibrationFromGate(ControllerEmu::RoundStickGate(1.0));
++  // Triggers report as LTRIGGER/RTRIGGER, BRAKE/GAS or plain buttons depending on the gamepad.
++  m_triggers->SetControlExpression(0, "`Axis 17+`|`Axis 23+`|`Button L2`");
++  m_triggers->SetControlExpression(1, "`Axis 18+`|`Axis 22+`|`Button R2`");
++  m_triggers->SetControlExpression(2, "`Axis 17+`|`Axis 23+`|`Button L2`");
++  m_triggers->SetControlExpression(3, "`Axis 18+`|`Axis 22+`|`Button R2`");
+ #else
+   // Buttons: A, B, X, Y, Z
+   m_buttons->SetControlExpression(0, "`X`");
+diff --git a/Source/Core/Core/HW/SI/SI_DeviceGCController.cpp b/Source/Core/Core/HW/SI/SI_DeviceGCController.cpp
+index 8a6073d..90cd680 100644
+--- a/Source/Core/Core/HW/SI/SI_DeviceGCController.cpp
++++ b/Source/Core/Core/HW/SI/SI_DeviceGCController.cpp
+@@ -16,6 +16,7 @@
+ #include "Core/HW/SystemTimers.h"
+ #include "Core/Movie.h"
+ #include "Core/NetPlay/NetPlayProto.h"
++#include "Core/Symphonia.h"
+ #include "Core/System.h"
+ #include "InputCommon/GCPadStatus.h"
+ 
+@@ -147,6 +148,8 @@ GCPadStatus CSIDevice_GCController::GetPadStatus()
+   if (!NetPlay::IsNetPlayRunning())
+   {
+     pad_status = Pad::GetStatus(m_device_number);
++    if (m_device_number == 0 && Symphonia::IsPressingStart())
++      pad_status.button |= PAD_BUTTON_START;
+   }
+ 
+   HandleMoviePadStatus(m_system.GetMovie(), m_device_number, &pad_status);
+diff --git a/Source/Core/Core/PowerPC/PowerPC.cpp b/Source/Core/Core/PowerPC/PowerPC.cpp
+index 49c278b..9db83a1 100644
+--- a/Source/Core/Core/PowerPC/PowerPC.cpp
++++ b/Source/Core/Core/PowerPC/PowerPC.cpp
+@@ -245,6 +245,9 @@ CPUCore DefaultCPUCore()
+ {
+ #ifdef _M_X86_64
+   return CPUCore::JIT64;
++#elif defined(ANDROID)
++  // The app ships with the recompiled game; anything it does not cover uses JitArm64.
++  return CPUCore::StaticRecomp;
+ #elif defined(_M_ARM_64)
+   return CPUCore::JITARM64;
+ #else
+diff --git a/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore.cpp b/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore.cpp
+index e3581cc..5f72b25 100644
+--- a/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore.cpp
++++ b/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore.cpp
+@@ -19,6 +19,15 @@
+ #include "Core/PowerPC/StaticRecomp/StaticRecompLockstep.h"
+ #include "Core/System.h"
+ 
++#ifdef ANDROID
++#include <android/log.h>
++#include "VideoCommon/OnScreenDisplay.h"
++// stderr goes nowhere in an app, so send these lines to logcat.
++#define RECOMP_LOG(...) __android_log_print(ANDROID_LOG_INFO, "staticrecomp", __VA_ARGS__)
++#else
++#define RECOMP_LOG(...) std::fprintf(stderr, __VA_ARGS__)
++#endif
++
+ #ifdef _M_X86_64
+ #include "Core/PowerPC/Jit64/Jit.h"
+ #endif
+@@ -178,10 +187,13 @@ void StaticRecompCore::Init()
+   m_guest.host_call = m_module_source.host_call ? HookHostCall : nullptr;
+   m_guest.external_user_data = this;
+ 
+-  std::fprintf(stderr, "[staticrecomp] core init\n");
++  RECOMP_LOG("[staticrecomp] core init\n");
+ 
+   LoadModule();
+   m_idle_pc = Config::Get(Config::MAIN_STATICRECOMP_IDLE_PC);
++  // Tales of Symphonia (USA): the loop that waits for the next frame.
++  if (m_idle_pc == 0 && m_module && std::strcmp(m_module->game_id, "GQSEAF") == 0)
++    m_idle_pc = 0x800FC338;
+   m_lockstep_verifier = std::make_unique<StaticRecompLockstep::StaticRecompLockstepVerifier>(*this);
+   m_lockstep_verifier->Init();
+ 
+@@ -189,6 +201,11 @@ void StaticRecompCore::Init()
+   m_fallback_jit = std::make_unique<JitArm64>(m_system);
+ #elif defined(_M_X86_64)
+   m_fallback_jit = std::make_unique<Jit64>(m_system);
++#endif
++#ifdef ANDROID
++  OSD::AddMessage(m_module_active ? "Recompiled game code: on" :
++                                    "Recompiled game code: OFF (running as an emulator)",
++                  8000);
+ #endif
+   if (m_fallback_jit)
+   {
+@@ -201,8 +218,7 @@ void StaticRecompCore::Init()
+ void StaticRecompCore::Shutdown()
+ {
+   g_static_recomp_core = nullptr;
+-  std::fprintf(stderr,
+-               "[staticrecomp] shutdown: native=%llu fallback=%llu native_exc=%llu hook_fb=%llu "
++  RECOMP_LOG("[staticrecomp] shutdown: native=%llu fallback=%llu native_exc=%llu hook_fb=%llu "
+                "smc_failed=%u verifications=%llu reverify_events=%llu bursts=%llu cycles=%llu\n",
+                (unsigned long long)m_native_dispatches, (unsigned long long)m_fallback_steps,
+                (unsigned long long)m_native_exceptions,
+@@ -215,7 +231,7 @@ void StaticRecompCore::Shutdown()
+             [](const auto& left, const auto& right) { return left.second > right.second; });
+   for (std::size_t i = 0; i < std::min<std::size_t>(dispatch_samples.size(), 16); ++i)
+   {
+-    std::fprintf(stderr, "[staticrecomp] dispatch-site pc=%08x samples=%llu\n",
++    RECOMP_LOG("[staticrecomp] dispatch-site pc=%08x samples=%llu\n",
+                  dispatch_samples[i].first,
+                  static_cast<unsigned long long>(dispatch_samples[i].second));
+   }
+@@ -258,6 +274,7 @@ void StaticRecompCore::LoadModule()
+   {
+     if (path.empty() || !File::Exists(path) || !m_library.Open(path.c_str()))
+     {
++      RECOMP_LOG("[staticrecomp] could not open %s\n", path.c_str());
+       ERROR_LOG_FMT(POWERPC, "StaticRecomp: failed to open explicit module '{}'.", path);
+       return;
+     }
+@@ -267,6 +284,7 @@ void StaticRecompCore::LoadModule()
+   }
+ 
+   const auto reject = [&](const std::string& why) {
++    RECOMP_LOG("[staticrecomp] rejected: %s\n", why.c_str());
+     ERROR_LOG_FMT(POWERPC, "StaticRecomp: rejecting module '{}': {}. Interpreter-only.", path, why);
+     m_module = nullptr;
+     if (m_library.IsOpen())
+@@ -339,7 +357,7 @@ void StaticRecompCore::LoadModule()
+       ChunkContainsHostCall(i);
+   }
+ 
+-  std::fprintf(stderr, "[staticrecomp] module loaded: %s entry=0x%08X\n", path.c_str(),
++  RECOMP_LOG("[staticrecomp] module loaded: %s entry=0x%08X\n", path.c_str(),
+                desc->entry_point);
+   NOTICE_LOG_FMT(POWERPC,
+                  "StaticRecomp: loaded module '{}' (game_id={} entry=0x{:08X} "
+diff --git a/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore_Run.cpp b/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore_Run.cpp
+index d91ec2d..8f9f018 100644
+--- a/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore_Run.cpp
++++ b/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore_Run.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "Core/PowerPC/StaticRecomp/StaticRecompCore.h"
++#include "Core/Symphonia.h"
+ #include "Core/System.h"
+ #include "Core/PowerPC/PowerPC.h"
+ #include "Core/PowerPC/Interpreter/Interpreter.h"
+@@ -15,6 +16,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <memory>
++#include <string_view>
+ 
+ namespace
+ {
+@@ -63,6 +65,9 @@ void StaticRecompCore::Run()
+   m_guest.exram = memory.GetEXRAM();
+   m_guest.exram_size = memory.GetExRamSizeReal();
+   InitLookupTable(m_guest.ram_size, m_guest.exram_size);
++  static const bool natives_off = std::getenv("SYMPHONIA_NO_NATIVE") != nullptr;
++  const bool is_symphonia =
++      !natives_off && m_module && std::string_view(m_module->game_id) == "GQSEAF";
+   const bool lockstep_enabled = m_lockstep_verifier->IsEnabled();
+   const auto fast_dispatchable_at = [this](u32 address) {
+     if (m_has_rel_modules || !m_forced_fallback_ranges.empty())
+@@ -155,7 +160,11 @@ void StaticRecompCore::Run()
+           if (m_has_rel_modules)
+             ResolveNativeAddress(runtime_dispatch_address, &linked_dispatch_address, nullptr);
+           m_guest.pc = linked_dispatch_address;
+-          m_module->dispatch(&m_guest, linked_dispatch_address);
++          const bool native_piece = runtime_dispatch_address == Symphonia::PC_MATRIX_MULTIPLY ||
++                                    runtime_dispatch_address == Symphonia::PC_LOAD_MATRIX ||
++                                    runtime_dispatch_address == Symphonia::PC_SNOW;
++          if (!native_piece || !is_symphonia || do_ls || !Symphonia::RunNative(m_system, m_guest))
++            m_module->dispatch(&m_guest, linked_dispatch_address);
+           if (m_has_rel_modules)
+             m_guest.pc = TranslateRelAddress(m_guest.pc);
+           ++m_native_dispatches;
+diff --git a/Source/Core/DolphinNoGUI/PlatformWin32.cpp b/Source/Core/DolphinNoGUI/PlatformWin32.cpp
+index 3402fda..d9a61b8 100644
+--- a/Source/Core/DolphinNoGUI/PlatformWin32.cpp
++++ b/Source/Core/DolphinNoGUI/PlatformWin32.cpp
+@@ -90,7 +90,11 @@ private:
+ PlatformWin32::~PlatformWin32()
+ {
+   if (m_hwnd)
++  {
++    // The settings are already shut down, so the window's last messages must not use them.
++    SetWindowLongPtr(m_hwnd, GWLP_USERDATA, 0);
+     DestroyWindow(m_hwnd);
++  }
+ }
+ 
+ bool PlatformWin32::RegisterRenderWindowClass()
+@@ -403,7 +407,8 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
+   case WM_KILLFOCUS:
+     // Never leave emulation running fast because Space was released while
+     // another window had focus and the key-up went elsewhere.
+-    Config::SetCurrent(Config::MAIN_EMULATION_SPEED, 1.0f);
++    if (platform)
++      Config::SetCurrent(Config::MAIN_EMULATION_SPEED, 1.0f);
+     break;
+ 
+   case WM_SYSKEYDOWN:
+diff --git a/Source/Core/VideoCommon/BPStructs.cpp b/Source/Core/VideoCommon/BPStructs.cpp
+index 180bc86..389c3a1 100644
+--- a/Source/Core/VideoCommon/BPStructs.cpp
++++ b/Source/Core/VideoCommon/BPStructs.cpp
+@@ -31,6 +31,7 @@
+ #include "VideoCommon/PixelEngine.h"
+ #include "VideoCommon/PixelShaderManager.h"
+ #include "VideoCommon/Present.h"
++#include "VideoCommon/SymphoniaWide.h"
+ #include "VideoCommon/Statistics.h"
+ #include "VideoCommon/TMEM.h"
+ #include "VideoCommon/TextureCacheBase.h"
+@@ -244,6 +245,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+     // this function
+ 
+     u32 destAddr = bpmem.copyTexDest << 5;
++    if (bpmem.triggerEFBCopy.copy_to_xfb == 0)
++      Symphonia::OnScreenCopy(destAddr);
+     u32 destStride = bpmem.copyDestStride << 5;
+ 
+     MathUtil::Rectangle<s32> srcRect;
+@@ -301,7 +304,7 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
+     if (destStride != 0)
+     {
+       // Check if we are to copy from the EFB or draw to the XFB
+-      if (PE_copy.copy_to_xfb == 0)
++      if (bpmem.triggerEFBCopy.copy_to_xfb == 0)
+       {
+         // bpmem.zcontrol.pixel_format to PixelFormat::Z24 is when the game wants to copy from
+         // ZBuffer (Zbuffer uses 24-bit Format)
+diff --git a/Source/Core/VideoCommon/CMakeLists.txt b/Source/Core/VideoCommon/CMakeLists.txt
+index 69a0968..94e7e1e 100644
+--- a/Source/Core/VideoCommon/CMakeLists.txt
++++ b/Source/Core/VideoCommon/CMakeLists.txt
+@@ -174,6 +174,8 @@ add_library(videocommon
+   Spirv.h
+   Statistics.cpp
+   Statistics.h
++  SymphoniaWide.cpp
++  SymphoniaWide.h
+   TextureCacheBase.cpp
+   TextureCacheBase.h
+   TextureConfig.cpp
+diff --git a/Source/Core/VideoCommon/VertexLoaderManager.cpp b/Source/Core/VideoCommon/VertexLoaderManager.cpp
+index e3d3b9f..5690ba3 100644
+--- a/Source/Core/VideoCommon/VertexLoaderManager.cpp
++++ b/Source/Core/VideoCommon/VertexLoaderManager.cpp
+@@ -27,6 +27,7 @@
+ #include "VideoCommon/DataReader.h"
+ #include "VideoCommon/NativeVertexFormat.h"
+ #include "VideoCommon/Statistics.h"
++#include "VideoCommon/SymphoniaWide.h"
+ #include "VideoCommon/VertexLoaderBase.h"
+ #include "VideoCommon/VertexManagerBase.h"
+ #include "VideoCommon/VertexShaderManager.h"
+@@ -454,6 +455,7 @@ int RunVertices(int vtx_attr_group, OpcodeDecoder::Primitive primitive, int coun
+ 
+       const int num_loaded = loader->RunVertices(src, dst.GetPointer(), run);
+       src += loader->m_vertex_size * max_vertices;
++      Symphonia::WidenSheets(loader, primitive, dst.GetPointer(), num_loaded);
+ 
+       if (can_cpu_cull && !cullall)
+       {
+diff --git a/Source/Core/VideoCommon/VideoConfig.cpp b/Source/Core/VideoCommon/VideoConfig.cpp
+index a619385..1e52d65 100644
+--- a/Source/Core/VideoCommon/VideoConfig.cpp
++++ b/Source/Core/VideoCommon/VideoConfig.cpp
+@@ -13,6 +13,7 @@
+ #include "Core/CPUThreadConfigCallback.h"
+ #include "Core/Config/GraphicsSettings.h"
+ #include "Core/Config/MainSettings.h"
++#include "Core/Config/StaticRecompSettings.h"
+ #include "Core/Config/ConfigManager.h"
+ #include "Core/Core.h"
+ #include "Core/Movie.h"
+@@ -87,6 +88,11 @@ void VideoConfig::Refresh()
+ 
+   bWidescreenHack = Config::Get(Config::GFX_WIDESCREEN_HACK);
+   aspect_mode = Config::Get(Config::GFX_ASPECT_RATIO);
++  if (aspect_mode == AspectMode::Auto && Config::Get(Config::SYMPHONIA_WIDESCREEN) &&
++      SConfig::GetInstance().GetGameID() == "GQSEAF")
++  {
++    aspect_mode = AspectMode::ForceWide;
++  }
+   custom_aspect_width = Config::Get(Config::GFX_CUSTOM_ASPECT_RATIO_WIDTH);
+   custom_aspect_height = Config::Get(Config::GFX_CUSTOM_ASPECT_RATIO_HEIGHT);
+   suggested_aspect_mode = Config::Get(Config::GFX_SUGGESTED_ASPECT_RATIO);

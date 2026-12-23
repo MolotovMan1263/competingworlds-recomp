@@ -1,0 +1,679 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package org.dolphinemu.dolphinemu.ui.home
+
+import android.app.Activity
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.dolphinemu.dolphinemu.R
+import org.dolphinemu.dolphinemu.recomp.BuildProgress
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.shadows.ShadowDisplayManager
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w960dp-h540dp-land-xhdpi-notouch-dpad")
+class HomeScreenTest {
+    private val calls = mutableListOf<String>()
+    private val actions = object : HomeView.Actions {
+        override fun play() { calls += "play" }
+        override fun setWidescreen(wide: Boolean) { calls += "wide $wide" }
+        override fun setResolution(scale: Int) { calls += "res$scale" }
+        override fun changeButton(control: PadControl) { calls += "change ${control.name}" }
+        override fun goBack() { calls += "back" }
+        override fun resetButtons() { calls += "reset" }
+        override fun setTouchButtons(shown: Boolean) { calls += "touch$shown" }
+        override fun chooseDiscFolder() { calls += "folder" }
+        override fun rescanDiscs() { calls += "rescan" }
+        override fun setShowSpeed(shown: Boolean) { calls += "speed$shown" }
+        override fun setSkipIntro(skip: Boolean) { calls += "intro$skip" }
+        override fun openBackups() { calls += "backups" }
+        override fun openSlot(slot: Int) { calls += "slot $slot" }
+        override fun startBuild() { calls += "build" }
+        override fun stopBuild() { calls += "stop" }
+        override fun setDiscArt(on: Boolean) { calls += "art $on" }
+    }
+
+    private val ready = HomeState(
+        scanning = false,
+        disc1 = "/sdcard/Symphonia/Tales of Symphonia (Disc 1).iso",
+        disc2 = "/sdcard/Symphonia/Tales of Symphonia (Disc 2).iso",
+        saves = saves(),
+        gamepad = "Odin Controller",
+        mapping = mapOf(
+            PadControl.A to "A", PadControl.B to "B", PadControl.X to "X", PadControl.Y to "Y",
+            PadControl.Z to "R1", PadControl.START to "Start", PadControl.L to "L2", PadControl.R to "R2",
+            PadControl.STICK to "Left stick", PadControl.C_STICK to "Right stick",
+            PadControl.DPAD to MappingText.describe("`Axis 16-`|`Up`")
+        ),
+        touchButtons = false
+    )
+
+    private fun home(state: HomeState): HomeView {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().visible().get()
+        activity.actionBar?.hide()
+        val view = HomeView(activity, actions)
+        activity.setContentView(view)
+        view.render(state)
+        ShadowLooper.idleMainLooper()
+        layOut(view)
+        return view
+    }
+
+    /** A made-up save file with the layout [SaveReader] describes. */
+    private fun saveFile(slot: Int = 1): ByteArray {
+        val data = java.nio.ByteBuffer.allocate(0x40 + 3 * 0x2000)
+        fun text(at: Int, value: String) = value.forEachIndexed { i, c -> data.put(at + i, c.code.toByte()) }
+        text(0, "GQSEAF")
+        text(8, "TOS_%03d".format(slot - 1))
+        data.putInt(0x28, 700000000).putShort(0x38, 3).putInt(0x3C, 0)
+        text(0x40, "TALES OF SYMPHONIA")
+        text(0x60, "No.%03d Lv 30   10:20".format(slot))
+        fun at(offset: Int) = 0x40 + offset
+        data.putInt(at(0x2050), (10 * 60 + 20) * 3600).putInt(at(0x2054), 123456)
+        data.putShort(at(0x2058), 200).putShort(at(0x205A), 25)
+        listOf(1, 4, 3, 5, 6, 2, 7, 8).forEachIndexed { i, id -> data.put(at(0x205C) + i, id.toByte()) }
+        listOf("Lloyd", "Colette", "Genis", "Raine", "Sheena", "Zelos", "Presea", "Regal", "Kratos").forEachIndexed { i, name ->
+            val who = at(0x20D8) + i * 0x1C
+            text(who, name)
+            data.put(who + 0x0D, (30 + i % 3).toByte())
+            // Presea is down.
+            listOf(if (i == 6) 0 else 1500 - 90 * i, 1900 - 60 * i, 150 + 10 * i, 180 + 12 * i)
+                .forEachIndexed { k, v -> data.putShort(who + 0x0E + 2 * k, v.toShort()) }
+            data.putInt(at(0x2098) + 4 * i, 200 - 20 * i)
+        }
+        return data.array()
+    }
+
+    private fun saves() = listOf(SaveReader.parse(saveFile(1))!!, SaveReader.parse(saveFile(2))!!)
+
+    @Before
+    fun useGamepad() = InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+
+    private fun layOut(view: View) {
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY)
+        )
+        view.layout(0, 0, 1920, 1080)
+        ShadowLooper.idleMainLooper()
+    }
+
+    private fun shoot(view: View, name: String) {
+        ShadowLooper.idleMainLooper()
+        layOut(view)
+        val bitmap = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bitmap))
+        val out = File(System.getProperty("java.io.tmpdir")!!, "symphonia-shots").apply { mkdirs() }
+        File(out, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun HomeView.press(direction: Int) {
+        // The same focus search the system does for an unhandled D-pad press.
+        findFocus().focusSearch(direction)?.requestFocus(direction)
+        ShadowLooper.idleMainLooper()
+        layOut(this)
+    }
+
+    @Test
+    fun renderEverySection() {
+        shoot(home(ready), "1-home")
+        for (section in HomeSection.entries.drop(1)) {
+            val view = home(ready)
+            view.show(section)
+            layOut(view)
+            shoot(view, "${section.ordinal + 1}-${section.name.lowercase()}")
+        }
+        shoot(home(HomeState(scanning = false)), "7-first-run")
+        val view = home(ready)
+        view.show(HomeSection.SAVES)
+        layOut(view)
+        view.findViewWithTag<View>("slot3").requestFocus()
+        shoot(view, "8-empty-slot")
+    }
+
+    @Test
+    fun changingButtons() {
+        val view = home(ready)
+        view.show(HomeSection.CONTROLS)
+        layOut(view)
+        assertEquals("L", view.findFocus()?.tag)
+        view.press(View.FOCUS_RIGHT)
+        assertEquals("R", view.findFocus()?.tag)
+        view.press(View.FOCUS_DOWN)
+        view.press(View.FOCUS_DOWN)
+        view.press(View.FOCUS_DOWN)
+        assertEquals("X", view.findFocus()?.tag)
+        shoot(view, "4-controls")
+        view.findFocus().performClick()
+        assertEquals(listOf("change X"), calls)
+        view.showCapture(PadControl.X)
+        shoot(view, "9-press-button")
+        view.showCapture(PadControl.STICK, 1)
+        shoot(view, "9-push-stick")
+        view.showCapture(null)
+        view.render(ready.copy(mapping = ready.mapping + (PadControl.X to "L1")))
+        layOut(view)
+        assertEquals("X", view.findFocus()?.tag)
+    }
+
+    @Test
+    fun everyControlFitsTheDrawing() {
+        for (control in PadControl.entries) {
+            assertTrue(control.name, control.x - control.size / 2 >= 0 && control.x + control.size / 2 <= 400)
+            assertEquals(control.name, if (control.isDirectional) 4 else 1, control.steps)
+        }
+        // Two controls sharing a spot couldn't both be tapped.
+        for (a in PadControl.entries) for (b in PadControl.entries) if (a < b) {
+            val apart = kotlin.math.hypot(a.x - b.x, a.y - b.y)
+            assertTrue("$a $b", apart > maxOf(a.size, b.size) / 2)
+        }
+    }
+
+    @Test
+    fun pauseMenu() {
+        FastForward.usesL1 = true
+        val seen = mutableListOf<String>()
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().visible().get()
+        activity.actionBar?.hide()
+        val view = PauseView(activity, object : PauseView.Actions {
+            override fun resume() { seen += "resume" }
+            override fun setResolution(scale: Int) { seen += "res$scale" }
+            override fun setWidescreen(wide: Boolean) { seen += "wide$wide" }
+            override fun setSmoothWorld(smooth: Boolean) { seen += "smooth$smooth" }
+            override fun setBonuses(bonuses: Int) { seen += "bonus$bonuses" }
+            override fun setBlur(blur: Boolean) { seen += "blur$blur" }
+            override fun setCheats(cheats: Int) { seen += "cheats$cheats" }
+            override fun give(gift: Gift): Boolean { seen += gift.name; return true }
+            override fun setAffection(character: Int, value: Int) { seen += "love$character=$value" }
+            override fun setFastForward(on: Boolean) { seen += "fast$on" }
+            override fun openControls() { seen += "controls" }
+            override fun setTouchButtons(shown: Boolean) { seen += "touch$shown" }
+            override fun setShowSpeed(shown: Boolean) { seen += "speed$shown" }
+            override fun takeScreenshot() { seen += "screenshot" }
+            override fun openAllSettings() { seen += "settings" }
+            override fun exitGame() { seen += "exit" }
+        })
+        val frame = android.widget.FrameLayout(activity)
+        // Stands in for the paused game.
+        val game = System.getProperty("symphonia.gameshot")?.let { File(it) }?.takeIf { it.exists() }
+        if (game != null) frame.addView(android.widget.ImageView(activity).apply {
+            setImageBitmap(android.graphics.BitmapFactory.decodeFile(game.path))
+            setBackgroundColor(android.graphics.Color.BLACK)
+        })
+        frame.addView(view)
+        activity.setContentView(frame)
+        layOut(frame)
+        layOut(frame)
+        assertEquals("resume", view.findFocus()?.tag)
+        view.findFocus().performClick()
+        view.render(PauseState(resolution = 3))
+        layOut(frame)
+        assertEquals("resume", view.findFocus()?.tag)
+        shoot(frame, "10-pause")
+        view.findViewWithTag<View>("display").requestFocus()
+        view.findFocus().performClick()
+        layOut(frame)
+        assertEquals("resolution", view.findFocus()?.tag)
+        view.findFocus().performClick()
+        shoot(frame, "10-display")
+        assertTrue(view.back())
+        layOut(frame)
+        view.findViewWithTag<View>("exit").requestFocus()
+        view.findFocus().performClick()
+        assertEquals(listOf("resume", "res4"), seen)
+        shoot(frame, "10-pause-exit")
+        view.findFocus().performClick()
+        assertEquals(listOf("resume", "res4", "exit"), seen)
+
+        // No game in progress: nothing to switch, but still a way out.
+        seen.clear()
+        view.findViewWithTag<View>("bonuses").requestFocus()
+        view.findFocus().performClick()
+        layOut(frame)
+        assertEquals("exp", view.findFocus()?.tag)
+        assertEquals(null, view.findViewWithTag<View>("grade"))
+        assertTrue(view.back())
+        layOut(frame)
+        assertEquals("bonuses", view.findFocus()?.tag)
+
+        view.render(PauseState(resolution = 3, bonuses = 0x50 or Bonuses.GRADE))
+        layOut(frame)
+        view.findFocus().performClick()
+        layOut(frame)
+        assertEquals("exp", view.findFocus()?.tag)
+        shoot(frame, "11-bonuses")
+        view.findFocus().performClick()
+        view.findViewWithTag<View>("items").performClick()
+        view.findViewWithTag<View>("grade").performClick()
+        assertEquals(listOf("bonus${0x40 or 0x80}", "bonus${0x100D0}", "bonus${0x50}"), seen)
+        assertTrue(view.back())
+
+        // Without a game, only the switches.
+        seen.clear()
+        layOut(frame)
+        view.findViewWithTag<View>("cheats").requestFocus()
+        view.findFocus().performClick()
+        layOut(frame)
+        assertEquals("hp", view.findFocus()?.tag)
+        assertEquals(null, view.findViewWithTag<View>("GALD"))
+        val love = listOf(1000, 600, 500, 1100, 300, 200, 100, 400).mapIndexed { i, v ->
+            Affection(i + 2, listOf("Colette", "Genis", "Raine", "Sheena", "Zelos", "Presea", "Regal", "Kratos")[i], v)
+        }
+        val playing = PauseState(resolution = 3, bonuses = 0, affection = love, cheats = Cheats.TP or Cheats.FEW_ENEMIES)
+        view.render(playing)
+        layOut(frame)
+        view.findFocus().performClick()
+        view.findViewWithTag<View>("enemies").performClick()
+        shoot(frame, "13-cheats")
+        view.findViewWithTag<View>("GALD").requestFocus()
+        view.findFocus().performClick()
+        assertEquals(listOf("cheats${0x13}", "cheats${0x22}"), seen)
+        shoot(frame, "13-cheats-ask")
+        // Moving away forgets the question.
+        view.findViewWithTag<View>("GRADE").requestFocus()
+        view.findViewWithTag<View>("GALD").requestFocus()
+        view.findFocus().performClick()
+        assertEquals(2, seen.size)
+        view.findFocus().performClick()
+        layOut(frame)
+        assertEquals("GALD", seen.last())
+        assertEquals("GALD", view.findFocus()?.tag)
+        view.findViewWithTag<View>("affection").performClick()
+        layOut(frame)
+        shoot(frame, "13-affection")
+        view.findViewWithTag<View>("who5").performClick()
+        view.findViewWithTag<View>("who5").performClick()
+        assertEquals("GALD", seen.last())
+        view.findFocus().performClick()
+        view.findFocus().performClick()
+        assertEquals("love2=1150", seen.last())
+        assertTrue(view.back())
+        layOut(frame)
+        assertEquals("affection", view.findFocus()?.tag)
+        assertTrue(view.back())
+        assertFalse(view.back())
+    }
+
+    @Test
+    fun fastForward() {
+        val speeds = mutableListOf<Float>()
+        FastForward.setSpeed = { speeds += it }
+        FastForward.usesL1 = true
+        fun key(action: Int, time: Long, repeat: Int = 0) = FastForward.takeKey(
+            android.view.KeyEvent(0, time, action, android.view.KeyEvent.KEYCODE_BUTTON_L1, repeat)
+        )
+        // Held.
+        assertTrue(key(0, 1000))
+        key(0, 1500, 1)
+        key(1, 2000)
+        assertEquals(listOf(3f, 1f), speeds)
+        // Tapped on, then off.
+        key(0, 3000); key(1, 3100)
+        assertTrue(FastForward.active)
+        key(0, 4000); key(1, 4100)
+        assertFalse(FastForward.active)
+        // The menu opens during a hold.
+        key(0, 5000)
+        FastForward.release()
+        assertFalse(FastForward.active)
+        key(1, 5100)
+        assertFalse(FastForward.active)
+        FastForward.usesL1 = false
+        assertFalse(key(0, 6000))
+        FastForward.usesL1 = true
+        assertFalse(FastForward.takeKey(android.view.KeyEvent(0, android.view.KeyEvent.KEYCODE_BUTTON_A)))
+    }
+
+    @Test
+    fun backupsRestore() {
+        val original = saveFile()
+        val root = java.nio.file.Files.createTempDirectory("backups").toFile()
+        val card = File(root, "card").apply { mkdirs() }
+        val old = File(root, "old").apply { mkdirs() }
+        assertTrue(SaveBackup.list(File(root, "missing")).isEmpty())
+        File(old, "AF-GQSE-TOS_000_20250101-120000.gci").writeBytes(original)
+        File(old, "AF-GQSE-TOS_000_20250102-120000.gci").writeBytes(original)
+        File(old, "AF-GQSE-TOS_000_20250103-120000.gci").writeText("broken")
+        val changed = original.copyOf().also { it[0x1000] = (it[0x1000] + 1).toByte() }
+        File(card, "AF-GQSE-TOS_000.gci").writeBytes(changed)
+        val backups = SaveBackup.list(old)
+        assertEquals(listOf("20250102", "20250101"), backups.map { it.file.name.substring(16, 24) })
+        backups.last().restore(card)
+        assertTrue(File(card, "AF-GQSE-TOS_000.gci").readBytes().contentEquals(original))
+        assertEquals(1, card.listFiles()!!.size)
+        assertTrue(SaveBackup.list(old).first().file.readBytes().contentEquals(changed))
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun savesMoveInAndOut() {
+        val original = saveFile()
+        val root = java.nio.file.Files.createTempDirectory("transfer").toFile()
+        val card = File(root, "GC/USA/Card A") // not there yet on a new device
+        val old = File(root, "GC/Backups")
+        assertEquals(1, SaveTransfer.check(original).number)
+
+        SaveTransfer.install(original, 1, card, old)
+        assertTrue(File(card, "AF-GQSE-TOS_000.gci").readBytes().contentEquals(original))
+        assertTrue(!old.exists())
+        SaveTransfer.install(original, 4, card, old)
+        assertEquals(listOf(1, 4), SaveReader.read(card).map { it.number })
+        val moved = SaveTransfer.find(card, 4)!!
+        assertEquals("AF-GQSE-TOS_003.gci", moved.name)
+        // Only the slot in the header differs.
+        assertEquals(listOf(14), original.indices.filter { original[it] != moved.readBytes()[it] })
+
+        // Replacing keeps the old one, also under a name of its own.
+        moved.renameTo(File(card, "my save.gci"))
+        SaveTransfer.install(original.copyOf().also { it[0x1000] = 77 }, 4, card, old)
+        assertEquals(setOf("AF-GQSE-TOS_000.gci", "my save.gci"), card.list()!!.toSet())
+        assertEquals(1, old.listFiles()!!.size)
+        assertEquals(4, SaveBackup.list(old).single().save.number)
+
+        for (bad in listOf(
+            ByteArray(0), "hello".toByteArray(), original.copyOf(original.size - 1), original.copyOf(0x40),
+            original.copyOf().also { it[3] = 'P'.code.toByte() }, "GCSAVE".toByteArray() + original
+        )) {
+            assertTrue(runCatching { SaveTransfer.install(bad, 1, card, old) }.isFailure)
+        }
+        assertTrue(File(card, "AF-GQSE-TOS_000.gci").readBytes().contentEquals(original))
+        root.deleteRecursively()
+    }
+
+    /** Status bytes as the native side builds them, made from a save. */
+    private fun statusOf(save: SaveSlot, fighters: List<Pair<Int, Int>> = emptyList()): ByteArray {
+        val data = java.nio.ByteBuffer.allocate(274)
+        listOf(0, 1000, 600, 500, 900, 300, 200, 100, 400).forEachIndexed { i, v -> data.putShort(256 + i * 2, v.toShort()) }
+        data.put(0, 1).put(1, if (fighters.isEmpty()) 0 else 1)
+        data.putInt(4, save.gald.toInt()).putShort(8, save.encounters.toShort()).putShort(10, save.maxCombo.toShort())
+        val (hours, minutes) = save.playTime.split(":").map { it.toInt() }
+        data.putInt(12, (hours * 60 + minutes) * 3600)
+        save.party.forEachIndexed { place, who ->
+            data.put(16 + place, who.id.toByte())
+            val at = 24 + (who.id - 1) * 24
+            who.name.forEachIndexed { i, c -> data.put(at + i, c.code.toByte()) }
+            data.put(at + 12, who.level.toByte())
+            listOf(who.hp, who.tp, who.maxHp, who.maxTp).forEachIndexed { i, v -> data.putShort(at + 14 + i * 2, v.toShort()) }
+            data.putShort(at + 22, ((who.battleShare * save.encounters + 999) / 1000).toShort())
+        }
+        fighters.forEachIndexed { i, (hp, tp) -> data.putShort(240 + i * 4, hp.toShort()).putShort(242 + i * 4, tp.toShort()) }
+        return data.array()
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun lowerScreenOnlyWhereItBelongs() {
+        assertTrue(LowerScreen.isBuiltIn("AYN Thor", null))
+        assertTrue(LowerScreen.isBuiltIn("AYN Thor", 2))
+        assertTrue(LowerScreen.isBuiltIn("Some other handheld", 1))
+        assertTrue(!LowerScreen.isBuiltIn("Odin2 Portal", 2)) // a TV
+        assertTrue(!LowerScreen.isBuiltIn("Odin2 Portal", null))
+
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val lower = LowerScreen(activity) { it.displays }
+        lower.start()
+        assertTrue(!lower.available && !lower.enabled) // one screen: not even in the pause menu
+        lower.stop()
+
+        val id = ShadowDisplayManager.addDisplay("w413dp-h360dp", "Second")
+        val manager = activity.getSystemService(android.hardware.display.DisplayManager::class.java)
+        val model = android.os.Build.MODEL
+        try {
+            // A screen of unknown kind on another device: offered in the pause menu, but not taken.
+            assertTrue(lower.available)
+            println("TYPE " + runCatching { android.view.Display::class.java.getMethod("getType").invoke(manager.getDisplay(id)) })
+            org.robolectric.util.ReflectionHelpers.setStaticField(android.os.Build::class.java, "MODEL", "AYN Thor")
+            assertTrue(lower.enabled)
+            lower.enabled = false // the player's choice wins
+            assertTrue(!LowerScreen(activity) { it.displays }.enabled)
+        } finally {
+            org.robolectric.util.ReflectionHelpers.setStaticField(android.os.Build::class.java, "MODEL", model)
+        }
+    }
+
+    @Test
+    fun lowerScreen() {
+        assertEquals(null, LiveStatus.parse(ByteArray(256)))
+        val save = saves().first()
+        val field = LiveStatus.parse(statusOf(save))!!
+        assertEquals(save.party, field.party)
+        assertEquals(save.playTime, field.playTime)
+        assertEquals(save.gald, field.gald)
+        // Numbers of a battle, in party order.
+        val battle = LiveStatus.parse(statusOf(save, listOf(1200 to 140, 1100 to 130, 900 to 120, 1000 to 110)))!!
+        assertTrue(battle.inBattle)
+        assertEquals(listOf(1200, 1100, 900, 1000), battle.party.take(4).map { it.hp })
+        assertEquals(save.party.drop(4), battle.party.drop(4))
+        // Still loading.
+        assertEquals(save.party, LiveStatus.parse(statusOf(save, List(4) { 0 to 0 }))!!.party)
+
+        val seen = mutableListOf<String>()
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().visible().get()
+        activity.actionBar?.hide()
+        val view = LowerView(activity, object : LowerView.Actions {
+            override fun setResolution(scale: Int) { seen += "res$scale" }
+            override fun setWidescreen(wide: Boolean) { seen += "wide$wide" }
+            override fun setSmoothWorld(smooth: Boolean) { seen += "smooth$smooth" }
+            override fun setShowSpeed(shown: Boolean) { seen += "speed$shown" }
+            override fun setBonuses(bonuses: Int) { seen += "bonus$bonuses" }
+            override fun setBlur(blur: Boolean) { seen += "blur$blur" }
+            override fun setCheats(cheats: Int) { seen += "cheats$cheats" }
+            override fun setFastForward(on: Boolean) { seen += "fast$on" }
+        })
+        activity.setContentView(view)
+        fun shot(name: String) {
+            repeat(2) {
+                view.measure(
+                    View.MeasureSpec.makeMeasureSpec(1240, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY)
+                )
+                view.layout(0, 0, 1240, 1080)
+                ShadowLooper.idleMainLooper()
+            }
+            val bitmap = Bitmap.createBitmap(1240, 1080, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            val out = File(System.getProperty("java.io.tmpdir")!!, "symphonia-shots").apply { mkdirs() }
+            File(out, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        shot("12-lower-start")
+        val settings = PauseState(resolution = 3, bonuses = 0x50)
+        view.render(field, settings)
+        shot("12-lower-party")
+        view.render(battle, settings)
+        shot("12-lower-battle")
+
+        val enemies = List(4) { Enemy("Enemy ${it + 1}", 30 + it, 900 * it, 2700) }
+        view.render(battle.copy(enemies = enemies), settings)
+        shot("14-live-battle")
+        view.render(battle.copy(enemies = enemies + enemies), settings)
+        shot("14-live-battle-8")
+        val world = field.copy(map = MapPosition(0, 30000, 24000, 45f, (1..61).toSet(), 0))
+        view.render(world, settings)
+        shot("14-live-map")
+        val map = view.findViewWithTag<View>("map")
+        view.render(world.copy(map = world.map!!.copy(world = 1, x = 39000)), settings)
+        assertTrue(map === view.findViewWithTag<View>("map"))
+        shot("14-live-map-other")
+        map.performClick()
+        assertEquals(null, view.findViewWithTag<View>("map"))
+        view.findViewWithTag<View>("party").performClick()
+        assertTrue(view.findViewWithTag<View>("map") != null)
+        view.render(battle, settings)
+        view.findViewWithTag<View>("tab-Settings").performClick()
+        shot("12-lower-settings")
+        for (tag in listOf("resolution", "wide", "smooth", "speed", "exp", "grade")) {
+            view.findViewWithTag<View>(tag).performClick()
+        }
+        assertEquals(listOf("res4", "widefalse", "smoothtrue", "speedtrue", "bonus64", "bonus${0x50 or Bonuses.GRADE}"), seen)
+        seen.clear()
+        view.findViewWithTag<View>("tab-Cheats").performClick()
+        view.render(battle, settings.copy(cheats = Cheats.HP, fastForward = true))
+        shot("12-lower-cheats")
+        view.findViewWithTag<View>("hp").performClick()
+        view.findViewWithTag<View>("enemies").performClick()
+        view.findViewWithTag<View>("tab-Fast").performClick()
+        assertEquals(listOf("cheats0", "cheats17", "fastfalse"), seen)
+        view.findViewWithTag<View>("tab-Dark").performClick()
+        assertEquals(null, view.findViewWithTag<View>("tab-Live"))
+        view.render(field, settings)
+        assertEquals(null, view.findViewWithTag<View>("tab-Live"))
+        view.performClick()
+        assertTrue(view.findViewWithTag<View>("tab-Live") != null)
+    }
+
+    @Test
+    fun expSteps() {
+        val names = generateSequence(Bonuses.GRADE) { Bonuses.nextExp(it) }.take(6)
+        assertEquals(listOf("Normal", "2x", "5x", "10x", "Half", "Normal"), names.map(Bonuses::expName).toList())
+        assertTrue(names.all { it and Bonuses.GRADE != 0 })
+        assertEquals("Mixed", Bonuses.expName(0x60))
+        assertEquals(0, Bonuses.nextExp(0x60))
+    }
+
+    @Test
+    fun renderIcon() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val bitmap = Bitmap.createBitmap(432, 432, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(activity.getColor(R.color.symphonia_icon))
+        activity.getDrawable(R.drawable.ic_wanted)!!.apply { setBounds(0, 0, 432, 432) }.draw(canvas)
+        val out = File(System.getProperty("java.io.tmpdir")!!, "symphonia-shots").apply { mkdirs() }
+        File(out, "icon.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun missingDiscLeadsToDiscs() {
+        val view = home(HomeState(scanning = false))
+        view.findFocus().performClick()
+        assertEquals(HomeSection.DISCS, view.open)
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
+    fun playStartsWithDisc() {
+        home(ready).findFocus().performClick()
+        assertEquals(listOf("play"), calls)
+    }
+
+    @Test
+    fun setupLeadsFromDiscsToPlay() {
+        val empty = HomeState(scanning = false, needsBuild = true)
+        val view = home(empty)
+        view.findFocus().performClick()
+        layOut(view)
+        assertEquals(HomeSection.PLAY, view.open)
+        fun step(name: String, state: HomeState, focus: String) {
+            view.render(state)
+            layOut(view)
+            assertEquals(name, focus, view.findFocus()?.tag)
+            shoot(view, "15-setup-$name")
+        }
+        step("start", empty.copy(gamepad = "Test"), "folder")
+        view.findFocus().performClick()
+        val found = ready.copy(needsBuild = true)
+        step("building", found.copy(build = BuildProgress(true, "Compiling the game's code", 0.42f, 9)), "stop")
+        view.findFocus().performClick()
+        step("problem", found.copy(build = BuildProgress(problem = "This isn't an unchanged USA disc 1.")), "build")
+        view.findFocus().performClick()
+        step("finished", ready, "start")
+        view.findFocus().performClick()
+        assertEquals(listOf("folder", "stop", "build", "play"), calls)
+    }
+
+    /** With pictures from a build on this PC (see GameCodeTest), as the launcher looks after its setup. */
+    @Test
+    fun artFromTheDisc() {
+        val made = File(System.getProperty("recomp.work").orEmpty(), "compare").listFiles { f -> f.extension == "png" }.orEmpty()
+        org.junit.Assume.assumeTrue(made.isNotEmpty())
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val folder = org.dolphinemu.dolphinemu.recomp.DeviceBuild.get(app).finished
+        try {
+            made.forEach { it.copyTo(File(folder, it.name), true) }
+            val plain = GenericArt.cursor()
+            GameArt.reload()
+            assertFalse("the disc's cursor is used", GameArt.get(app).cursor.sameAs(plain))
+            for (section in listOf(null, HomeSection.SAVES, HomeSection.CONTROLS, HomeSection.ADVANCED)) {
+                val view = home(ready.copy(discArt = true))
+                view.show(section)
+                layOut(view)
+                shoot(view, "16-disc-${section?.name?.lowercase() ?: "home"}")
+            }
+            val view = home(ready.copy(discArt = true))
+            view.show(HomeSection.ADVANCED)
+            layOut(view)
+            view.findViewWithTag<View>("art").performClick()
+            assertEquals(listOf("art false"), calls)
+        } finally {
+            folder.deleteRecursively()
+            GameArt.reload()
+        }
+    }
+
+    @Test
+    fun choosingKeepsFocusInPlace() {
+        val view = home(ready)
+        view.show(HomeSection.RESOLUTION)
+        layOut(view)
+        view.findViewWithTag<View>("res3").requestFocus()
+        view.findFocus().performClick()
+        assertEquals(listOf("res3"), calls)
+        view.render(ready.copy(resolution = 3))
+        layOut(view)
+        assertEquals("res3", view.findFocus()?.tag)
+    }
+
+    @Test
+    fun gamepadMovesAndBackReturns() {
+        val view = home(ready)
+        assertEquals("PLAY", view.findFocus()?.tag)
+        view.press(View.FOCUS_RIGHT)
+        assertEquals("SAVES", view.findFocus()?.tag)
+        view.press(View.FOCUS_DOWN)
+        assertEquals("CONTROLS", view.findFocus()?.tag)
+        view.press(View.FOCUS_LEFT)
+        assertEquals("RESOLUTION", view.findFocus()?.tag)
+        view.findFocus().performClick()
+        layOut(view)
+        assertEquals("res1", view.findFocus()?.tag)
+        view.press(View.FOCUS_DOWN)
+        assertEquals("res2", view.findFocus()?.tag)
+        assertTrue(view.back())
+        layOut(view)
+        assertEquals("RESOLUTION", view.findFocus()?.tag)
+        assertEquals(false, view.back())
+    }
+
+    @Test
+    fun savesAreRead() {
+        val save = saves().first()
+        assertEquals(1, save.number)
+        assertEquals("10:20", save.playTime)
+        assertEquals(123456L, save.gald)
+        assertEquals(listOf(1, 4, 3, 5, 6, 2, 7, 8), save.party.map { it.id })
+        assertEquals("Lloyd", save.party[0].name)
+        assertEquals(1000, save.party[0].battleShare)
+    }
+
+    @Test
+    fun expressionsReadNaturally() {
+        assertEquals("L2", MappingText.describe("`Axis 17+`|`Axis 23+`|`Button L2`"))
+        assertEquals("R1", MappingText.describe("`Android/0/Odin:Button R1`"))
+        assertEquals("Not set", MappingText.describe(""))
+        assertEquals("Disc (1).iso", HomeView.fileName("content://x/tree/primary%3AS/document/primary%3AS%2FDisc%20(1).iso"))
+    }
+}
