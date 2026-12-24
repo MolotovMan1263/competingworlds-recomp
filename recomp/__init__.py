@@ -29,4 +29,4 @@ def default_work():
         return str(Path(os.environ["LOCALAPPDATA"], "CompetingWorlds"))
     return "C:/tw" if os.name == "nt" else str(Path.home() / "competingworlds")
 
-VERSION, VERSION_CODE = "0.5.0", 6  # shown in the launchers; raise both for each release
+VERSION, VERSION_CODE = "0.5.1", 7  # shown in the launchers; raise both for each release
