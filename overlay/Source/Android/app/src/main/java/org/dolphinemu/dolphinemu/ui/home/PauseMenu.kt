@@ -56,7 +56,9 @@ data class PauseState(
     val cheats: Int = 0,
     /** Empty when no game has been started or loaded yet. */
     val affection: List<Affection> = emptyList(),
-    val fastForward: Boolean = false
+    val fastForward: Boolean = false,
+    /** Predicted pictures in between. Null when the device can't make or show them. */
+    val frameDoubling: Boolean? = null
 )
 
 /** The menu over the paused game. */
@@ -67,6 +69,7 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
         fun setResolution(scale: Int)
         fun setWidescreen(wide: Boolean)
         fun setSmoothWorld(smooth: Boolean)
+        fun setFrameDoubling(on: Boolean) = Unit
         fun setBonuses(bonuses: Int)
         fun setLowerScreen(shown: Boolean) = Unit
         fun setBlur(blur: Boolean)
@@ -195,6 +198,7 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
         }
         entry("wide", "Widescreen", state.widescreen) { actions.setWidescreen(!state.widescreen) }
         entry("smooth", "60 fps overworld", state.smoothWorld) { actions.setSmoothWorld(!state.smoothWorld) }
+        state.frameDoubling?.let { on -> entry("double", "120 fps (beta)", on) { actions.setFrameDoubling(!on) } }
         entry("blur", "Background blur", state.blur) { actions.setBlur(!state.blur) }
         state.lowerScreen?.let { shown -> entry("lower", "Lower screen", shown) { actions.setLowerScreen(!shown) } }
         entry("speed", "Show speed", state.showSpeed) { actions.setShowSpeed(!state.showSpeed) }
@@ -296,6 +300,7 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
             "resolution" -> "Select to change. Higher is sharper but works the device harder."
             "wide" -> "Shows more of the world. Menus and movies keep their shape."
             "smooth" -> "Smoother, but more work. The rest of the game is 60 already."
+            "double" -> "Experimental. Guesses extra pictures, so there may be stutter or smearing."
             "lower" -> "Party and quick settings on the second screen."
             "controls" -> "See and change the buttons."
             "touch" -> "Buttons on the screen, for playing without a gamepad."
@@ -348,7 +353,9 @@ class PauseFragment : Fragment(), PauseView.Actions {
                 IntSetting.SYMPHONIA_CHEATS.int,
                 affection ?: LiveStatus.parse(NativeLibrary.GetSymphoniaStatus())?.affection.orEmpty()
                     .also { affection = it },
-                FastForward.active
+                FastForward.active,
+                BooleanSetting.SYMPHONIA_FRAME_DOUBLING.boolean
+                    .takeIf { NativeLibrary.CanDoubleFrames() && FastScreen.mode(game) != null }
             )
         )
     }
@@ -369,6 +376,11 @@ class PauseFragment : Fragment(), PauseView.Actions {
 
     override fun setSmoothWorld(smooth: Boolean) =
         save { BooleanSetting.SYMPHONIA_WORLD_60FPS.setBoolean(NativeConfig.LAYER_BASE_OR_CURRENT, smooth) }
+
+    override fun setFrameDoubling(on: Boolean) {
+        save { BooleanSetting.SYMPHONIA_FRAME_DOUBLING.setBoolean(NativeConfig.LAYER_BASE_OR_CURRENT, on) }
+        FastScreen.apply(game)
+    }
 
     override fun setLowerScreen(shown: Boolean) {
         game.lowerScreen.enabled = shown

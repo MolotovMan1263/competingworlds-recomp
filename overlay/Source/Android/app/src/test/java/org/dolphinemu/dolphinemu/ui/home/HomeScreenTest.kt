@@ -198,6 +198,7 @@ class HomeScreenTest {
             override fun setResolution(scale: Int) { seen += "res$scale" }
             override fun setWidescreen(wide: Boolean) { seen += "wide$wide" }
             override fun setSmoothWorld(smooth: Boolean) { seen += "smooth$smooth" }
+            override fun setFrameDoubling(on: Boolean) { seen += "double$on" }
             override fun setBonuses(bonuses: Int) { seen += "bonus$bonuses" }
             override fun setBlur(blur: Boolean) { seen += "blur$blur" }
             override fun setCheats(cheats: Int) { seen += "cheats$cheats" }
@@ -234,6 +235,15 @@ class HomeScreenTest {
         assertEquals("resolution", view.findFocus()?.tag)
         view.findFocus().performClick()
         shoot(frame, "10-display")
+        assertEquals(null, view.findViewWithTag<View>("double")) // the screen can't
+        view.render(PauseState(resolution = 3, lowerScreen = true, frameDoubling = false))
+        layOut(frame)
+        view.findViewWithTag<View>("double").requestFocus()
+        view.findFocus().performClick()
+        assertEquals("doubletrue", seen.removeAt(seen.lastIndex))
+        shoot(frame, "10-display-120")
+        view.render(PauseState(resolution = 3))
+        layOut(frame)
         assertTrue(view.back())
         layOut(frame)
         view.findViewWithTag<View>("exit").requestFocus()

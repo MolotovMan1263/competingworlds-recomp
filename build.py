@@ -26,13 +26,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from recomp import KIT, assets, bundle, default_work, hooks, link, module, toolkit  # noqa: E402
+from recomp import KIT, VERSION, VERSION_CODE, assets, bundle, default_work, hooks, link, module, toolkit  # noqa: E402
 from recomp.disc import Disc, DiscError  # noqa: E402
 
 GAME = "GQSEAF"
 UPSTREAM = "https://github.com/ExpansionPak/ModernGekko.git"
 COMMIT = "a2e4e2b026a68d4848f20ebf16f0e0ddeb573957"  # its submodules pin everything else
-VERSION, VERSION_CODE = "0.2.0", 2  # of the app; raise both for each release
 LLVM = "20.1.8"  # the compiler inside the app that builds on the device
 LLVM_SHA256 = "6898f963c8e938981e6c4a302e83ec5beb4630147c7311183cf61069af16333d"
 UNUSED = ["Externals/Qt", "Externals/mGBA/mgba", "Externals/FFmpeg-bin", "Externals/gtest"]
@@ -489,7 +488,7 @@ class Build:
             compare = self.work / "compare"
             assets.build(self.game, compare, menus=True)
             (compare / "hooks.txt").write_text(toolkit.hook_lines(), encoding="utf-8", newline="\n")
-        self.gradle(":app:testDebugUnitTest")
+        self.gradle(":app:testDebugUnitTest", f"-PrecompVersion={VERSION}")
 
     def play(self):
         user = self.work / "user"

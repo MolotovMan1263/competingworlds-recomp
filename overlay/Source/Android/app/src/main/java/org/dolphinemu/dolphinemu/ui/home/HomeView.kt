@@ -15,6 +15,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.core.view.doOnNextLayout
+import org.dolphinemu.dolphinemu.BuildConfig
 import org.dolphinemu.dolphinemu.R
 
 /**
@@ -55,6 +56,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
 
     private val menu = window()
     private val hint = GameText(context, "", 17, HomeColors.CYAN)
+    private val version = GameText(context, "v" + BuildConfig.VERSION_NAME.removeSuffix("-debug"), 17).apply { atEnd = true }
     private val screen = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val summary = SaveSummaryView(context)
     private val party = FrameLayout(context)
@@ -78,6 +80,9 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         addView(menu, LayoutParams(px(352), WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
             setMargins(px(26), 0, 0, px(24))
         })
+        addView(version, LayoutParams(px(240), px(24), Gravity.BOTTOM or Gravity.END).apply {
+            setMargins(0, 0, px(26), px(24))
+        })
         screen.setPadding(px(22), px(12), px(22), px(14))
         screen.clipChildren = false
         screen.clipToPadding = false
@@ -98,6 +103,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         selectedSave = 0
         background = BannerDrawable(art, section != null)
         menu.visibility = if (section == null) VISIBLE else GONE
+        version.visibility = menu.visibility
         screen.visibility = if (section == null) GONE else VISIBLE
         wantedFocus = when {
             section == null -> (from ?: HomeSection.PLAY).name

@@ -19,7 +19,7 @@ from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from recomp import KIT, default_work, hdpack, look, settings  # noqa: E402
+from recomp import KIT, VERSION, default_work, hdpack, look, settings  # noqa: E402
 from recomp.disc import Disc, DiscError  # noqa: E402
 from recomp.gamepad import Gamepad  # noqa: E402
 
@@ -578,6 +578,7 @@ class Launcher:
                 self.look.text(x + end, y, self.look.shortened(row.value, room), row.ink, right=True)
         hint, ink = (self.message, "gold") if self.message else (rows[self.at].hint, "teal" if home else "white")
         if home:
+            self.look.text(1240, 680, f"v{VERSION}", right=True)
             self.look.text(left + 46, bottom - 50, hint, ink, room=right - left - 70)
             return
         if self.page == "discs":

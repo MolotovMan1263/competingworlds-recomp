@@ -182,16 +182,20 @@ index 6b7596f..fa11aad 100644
  
          val usbManager = getSystemService(USB_SERVICE) as UsbManager
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt
-index 2ead4b5..9211fd3 100644
+index 2ead4b5..5db9a44 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt
 +++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt
-@@ -444,6 +444,32 @@ object NativeLibrary {
+@@ -444,6 +444,36 @@ object NativeLibrary {
      @JvmStatic
      external fun IsGameMetadataValid(): Boolean
  
 +    /** Grade Shop bonuses of the game in progress (see Core/Symphonia.h), or -1 if there is none. */
 +    @JvmStatic
 +    external fun GetSymphoniaBonuses(): Int
++
++    /** Whether the running game's graphics driver can predict pictures, for [org.dolphinemu.dolphinemu.ui.home.FastScreen]. */
++    @JvmStatic
++    external fun CanDoubleFrames(): Boolean
 +
 +    /** Reads a file from a disc image, or the main program for an empty name. Null if it can't be read. */
 +    @JvmStatic
@@ -219,7 +223,7 @@ index 2ead4b5..9211fd3 100644
      external fun GetGameAspectRatio(): Float
  
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt
-index 8a1d8ad..f9a708c 100644
+index 8a1d8ad..6b4030d 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt
 +++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt
 @@ -15,6 +15,7 @@ import android.view.KeyEvent
@@ -230,17 +234,18 @@ index 8a1d8ad..f9a708c 100644
  import android.view.ViewGroup.MarginLayoutParams
  import android.view.WindowManager
  import android.widget.Toast
-@@ -58,6 +59,9 @@ import org.dolphinemu.dolphinemu.fragments.SaveLoadStateFragment
+@@ -58,6 +59,10 @@ import org.dolphinemu.dolphinemu.fragments.SaveLoadStateFragment
  import org.dolphinemu.dolphinemu.fragments.SaveLoadStateFragment.SaveOrLoad
  import org.dolphinemu.dolphinemu.overlay.InputOverlay
  import org.dolphinemu.dolphinemu.overlay.InputOverlayPointer
 +import org.dolphinemu.dolphinemu.ui.home.FastForward
++import org.dolphinemu.dolphinemu.ui.home.FastScreen
 +import org.dolphinemu.dolphinemu.ui.home.LowerScreen
 +import org.dolphinemu.dolphinemu.ui.home.PauseFragment
  import org.dolphinemu.dolphinemu.ui.main.MainPresenter
  import org.dolphinemu.dolphinemu.ui.main.ThemeProvider
  import org.dolphinemu.dolphinemu.utils.AfterDirectoryInitializationRunner
-@@ -76,6 +80,9 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -76,6 +81,9 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
  
      private var menuVisible = false
  
@@ -250,7 +255,7 @@ index 8a1d8ad..f9a708c 100644
      var isActivityRecreated = false
      private var paths: Array<String>? = null
      private var riivolution = false
-@@ -181,7 +188,17 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -181,7 +189,17 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
          }
      }
  
@@ -268,7 +273,7 @@ index 8a1d8ad..f9a708c 100644
          ThemeHelper.setTheme(this)
  
          super.onCreate(savedInstanceState)
-@@ -315,6 +332,8 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -315,6 +333,8 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
      }
  
      override fun onStop() {
@@ -277,7 +282,7 @@ index 8a1d8ad..f9a708c 100644
          super.onStop()
          settings.saveSettings()
      }
-@@ -344,6 +363,8 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -344,6 +364,8 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
      }
  
      override fun onBackPressed() {
@@ -286,7 +291,15 @@ index 8a1d8ad..f9a708c 100644
          if (!closeSubmenu()) {
              toggleMenu()
          }
-@@ -390,6 +411,10 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -378,6 +400,7 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+ 
+             window.attributes = attributes
+         }
++        FastScreen.apply(this)
+ 
+         requestedOrientation = IntSetting.MAIN_EMULATION_ORIENTATION.int
+     }
+@@ -390,6 +413,10 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
  
      private fun closeMenu(): Boolean {
          menuVisible = false
@@ -297,7 +310,7 @@ index 8a1d8ad..f9a708c 100644
          return supportFragmentManager.popBackStackImmediate(
              BACKSTACK_NAME_MENU,
              FragmentManager.POP_BACK_STACK_INCLUSIVE
-@@ -399,6 +424,15 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -399,6 +426,15 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
      private fun toggleMenu() {
          if (!closeMenu()) {
              // Removing the menu failed, so that means it wasn't visible. Add it.
@@ -313,7 +326,7 @@ index 8a1d8ad..f9a708c 100644
              val fragment: Fragment = MenuFragment.newInstance()
              supportFragmentManager.beginTransaction()
                  .setCustomAnimations(
-@@ -414,15 +448,40 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -414,15 +450,40 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
          }
      }
  
@@ -356,7 +369,7 @@ index 8a1d8ad..f9a708c 100644
              }
              NativeLibrary.SetObscuredPixelsTop(cutInsets.top)
              NativeLibrary.SetObscuredPixelsLeft(cutInsets.left)
-@@ -543,6 +602,7 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -543,6 +604,7 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
      // Gets button presses
      override fun dispatchKeyEvent(event: KeyEvent): Boolean {
          if (!menuVisible) {
@@ -365,7 +378,7 @@ index 8a1d8ad..f9a708c 100644
                  return true
              }
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
-index 8edd5bd..753ba61 100644
+index 8edd5bd..050a5ed 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
 +++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
 @@ -95,7 +95,7 @@ enum class BooleanSetting(
@@ -377,7 +390,7 @@ index 8edd5bd..753ba61 100644
      MAIN_OVERCLOCK_ENABLE(
          Settings.FILE_DOLPHIN,
          Settings.SECTION_INI_CORE,
-@@ -120,11 +120,35 @@ enum class BooleanSetting(
+@@ -120,11 +120,41 @@ enum class BooleanSetting(
          "EnableCustomRTC",
          false
      ),
@@ -385,6 +398,12 @@ index 8edd5bd..753ba61 100644
 +        Settings.FILE_DOLPHIN,
 +        Settings.SECTION_INI_CORE,
 +        "SymphoniaWorld60fps",
++        false
++    ),
++    SYMPHONIA_FRAME_DOUBLING(
++        Settings.FILE_DOLPHIN,
++        Settings.SECTION_INI_CORE,
++        "SymphoniaFrameDoubling",
 +        false
 +    ),
 +    SYMPHONIA_BLUR(
@@ -414,7 +433,7 @@ index 8edd5bd..753ba61 100644
      ),
      MAIN_ALLOW_SD_WRITES(
          Settings.FILE_DOLPHIN,
-@@ -162,7 +186,7 @@ enum class BooleanSetting(
+@@ -162,7 +192,7 @@ enum class BooleanSetting(
          Settings.FILE_DOLPHIN,
          Settings.SECTION_INI_INTERFACE,
          "OnScreenDisplayMessages",
@@ -702,7 +721,7 @@ index a15eb5c..d57f424 100644
  
  target_link_libraries(main
 diff --git a/Source/Android/jni/MainAndroid.cpp b/Source/Android/jni/MainAndroid.cpp
-index a5048e0..ce97035 100644
+index a5048e0..402a6c5 100644
 --- a/Source/Android/jni/MainAndroid.cpp
 +++ b/Source/Android/jni/MainAndroid.cpp
 @@ -13,6 +13,7 @@
@@ -738,7 +757,15 @@ index a5048e0..ce97035 100644
  #include "DiscIO/RiivolutionParser.h"
  #include "DiscIO/ScrubbedBlob.h"
  #include "DiscIO/Volume.h"
-@@ -250,6 +257,86 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_PauseEmulati
+@@ -61,6 +68,7 @@
+ 
+ #include "VideoCommon/OnScreenDisplay.h"
+ #include "VideoCommon/Present.h"
++#include "VideoCommon/PerformanceMetrics.h"
+ #include "VideoCommon/VideoBackendBase.h"
+ 
+ #include "jni/AndroidCommon/AndroidCommon.h"
+@@ -250,6 +258,92 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_PauseEmulati
                   override_achievement_restrictions);
  }
  
@@ -746,6 +773,12 @@ index a5048e0..ce97035 100644
 +Java_org_dolphinemu_dolphinemu_NativeLibrary_GetSymphoniaBonuses(JNIEnv*, jclass)
 +{
 +  return Symphonia::GetBonuses(Core::System::GetInstance());
++}
++
++JNIEXPORT jboolean JNICALL
++Java_org_dolphinemu_dolphinemu_NativeLibrary_CanDoubleFrames(JNIEnv*, jclass)
++{
++  return g_can_predict_pictures;
 +}
 +
 +JNIEXPORT jboolean JNICALL
@@ -825,7 +858,7 @@ index a5048e0..ce97035 100644
  JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_StopEmulation(JNIEnv*, jclass)
  {
    Core::Stop(Core::System::GetInstance());
-@@ -521,7 +608,9 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_Initialize(J
+@@ -521,7 +615,9 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_Initialize(J
    UICommon::Init();
    UICommon::InitControllers(WindowSystemInfo(WindowSystemType::Android, nullptr, nullptr, nullptr));
  
@@ -835,7 +868,7 @@ index a5048e0..ce97035 100644
  }
  
  JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_ReportStartToAnalytics(JNIEnv*,
-@@ -546,8 +635,23 @@ static float GetRenderSurfaceScale(JNIEnv* env)
+@@ -546,8 +642,23 @@ static float GetRenderSurfaceScale(JNIEnv* env)
    return env->CallStaticFloatMethod(native_library_class, get_render_surface_scale_method);
  }
  
@@ -937,15 +970,17 @@ index cddac14..1cdea45 100644
  const Info<bool> MAIN_SKIP_NKIT_WARNING{{System::Main, "Interface", "SkipNKitWarning"}, false};
  const Info<bool> MAIN_CONFIRM_ON_STOP{{System::Main, "Interface", "ConfirmStop"}, true};
 diff --git a/Source/Core/Core/Config/StaticRecompSettings.cpp b/Source/Core/Core/Config/StaticRecompSettings.cpp
-index 653deac..95591d2 100644
+index 653deac..aa9221e 100644
 --- a/Source/Core/Core/Config/StaticRecompSettings.cpp
 +++ b/Source/Core/Core/Config/StaticRecompSettings.cpp
-@@ -8,4 +8,11 @@ const Info<bool> MAIN_STATICRECOMP_MODULE{{System::Main, "Core", "StaticRecompMo
+@@ -8,4 +8,13 @@ const Info<bool> MAIN_STATICRECOMP_MODULE{{System::Main, "Core", "StaticRecompMo
  const Info<u32> MAIN_STATICRECOMP_IDLE_PC{{System::Main, "Core", "StaticRecompIdlePC"}, 0};
  const Info<std::string> MAIN_STATICRECOMP_FALLBACK_RANGES{
      {System::Main, "Core", "StaticRecompFallbackRanges"}, ""};
 +const Info<bool> SYMPHONIA_WIDESCREEN{{System::Main, "Core", "SymphoniaWidescreen"}, true};
 +const Info<bool> SYMPHONIA_WORLD_60FPS{{System::Main, "Core", "SymphoniaWorld60fps"}, false};
++const Info<bool> SYMPHONIA_FRAME_DOUBLING{{System::Main, "Core", "SymphoniaFrameDoubling"},
++                                          false};
 +const Info<std::string> SYMPHONIA_TEXTURES{{System::Main, "Core", "SymphoniaTextures"}, ""};
 +const Info<bool> SYMPHONIA_BLUR{{System::Main, "Core", "SymphoniaBlur"}, true};
 +const Info<bool> SYMPHONIA_SKIP_INTRO{{System::Main, "Core", "SymphoniaSkipIntro"}, true};
@@ -953,15 +988,16 @@ index 653deac..95591d2 100644
 +const Info<int> SYMPHONIA_BONUSES{{System::Main, "Core", "SymphoniaBonuses"}, -1};
  }  // namespace Config
 diff --git a/Source/Core/Core/Config/StaticRecompSettings.h b/Source/Core/Core/Config/StaticRecompSettings.h
-index fbfccca..d47a731 100644
+index fbfccca..20d8e27 100644
 --- a/Source/Core/Core/Config/StaticRecompSettings.h
 +++ b/Source/Core/Core/Config/StaticRecompSettings.h
-@@ -8,4 +8,13 @@ namespace Config
+@@ -8,4 +8,14 @@ namespace Config
  extern const Info<bool> MAIN_STATICRECOMP_MODULE;
  extern const Info<u32> MAIN_STATICRECOMP_IDLE_PC;
  extern const Info<std::string> MAIN_STATICRECOMP_FALLBACK_RANGES;
 +extern const Info<bool> SYMPHONIA_WIDESCREEN;
 +extern const Info<bool> SYMPHONIA_WORLD_60FPS;
++extern const Info<bool> SYMPHONIA_FRAME_DOUBLING;
 +// Android: the folder of the chosen texture pack, as a content:// address
 +extern const Info<std::string> SYMPHONIA_TEXTURES;
 +extern const Info<bool> SYMPHONIA_BLUR;
@@ -1415,6 +1451,19 @@ index 3402fda..e85a6ce 100644
      break;
  
    case WM_SYSKEYDOWN:
+diff --git a/Source/Core/VideoBackends/OGL/CMakeLists.txt b/Source/Core/VideoBackends/OGL/CMakeLists.txt
+index 30c4f98..a3fc95c 100644
+--- a/Source/Core/VideoBackends/OGL/CMakeLists.txt
++++ b/Source/Core/VideoBackends/OGL/CMakeLists.txt
+@@ -4,6 +4,8 @@ add_library(videoogl
+   OGLBoundingBox.h
+   OGLConfig.cpp
+   OGLConfig.h
++  OGLFrameDoubler.cpp
++  OGLFrameDoubler.h
+   OGLGfx.cpp
+   OGLGfx.h
+   OGLMain.cpp
 diff --git a/Source/Core/VideoBackends/OGL/OGLConfig.cpp b/Source/Core/VideoBackends/OGL/OGLConfig.cpp
 index ce1b7a5..ba827de 100644
 --- a/Source/Core/VideoBackends/OGL/OGLConfig.cpp
@@ -1429,6 +1478,75 @@ index ce1b7a5..ba827de 100644
    g_backend_info.bSupportsCoarseDerivatives =
        GLExtensions::Supports("GL_ARB_derivative_control") || GLExtensions::Version() >= 450;
    g_backend_info.bSupportsTextureQueryLevels =
+diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.cpp b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
+index ff5402b..a774002 100644
+--- a/Source/Core/VideoBackends/OGL/OGLGfx.cpp
++++ b/Source/Core/VideoBackends/OGL/OGLGfx.cpp
+@@ -17,6 +17,7 @@
+ 
+ #include "VideoCommon/AsyncShaderCompiler.h"
+ #include "VideoCommon/DriverDetails.h"
++#include "VideoCommon/PerformanceMetrics.h"
+ #include "VideoCommon/Present.h"
+ #include "VideoCommon/VideoConfig.h"
+ 
+@@ -194,10 +195,17 @@ OGLGfx::OGLGfx(std::unique_ptr<GLContext> main_gl_context, float backbuffer_scal
+     GLUtil::EnablePrimitiveRestart(m_main_gl_context.get());
+ 
+   UpdateActiveConfig();
++
++#ifdef ANDROID
++  g_can_predict_pictures = FrameDoubler::IsSupported();
++#endif
+ }
+ 
+ OGLGfx::~OGLGfx()
+ {
++#ifdef ANDROID
++  g_can_predict_pictures = false;
++#endif
+   glDeleteFramebuffers(1, &m_shared_draw_framebuffer);
+   glDeleteFramebuffers(1, &m_shared_read_framebuffer);
+ }
+@@ -430,6 +438,14 @@ void OGLGfx::PresentBackbuffer()
+     }
+   }
+ 
++#ifdef ANDROID
++  const bool shown = m_frame_doubler.Present(
++      m_main_gl_context.get(), m_system_framebuffer->GetWidth(), m_system_framebuffer->GetHeight());
++  RestoreFramebufferBinding();
++  if (shown)
++    return;
++#endif
++
+   // Swap the back and front buffers, presenting the image.
+   m_main_gl_context->Swap();
+ }
+diff --git a/Source/Core/VideoBackends/OGL/OGLGfx.h b/Source/Core/VideoBackends/OGL/OGLGfx.h
+index a76008f..a801d09 100644
+--- a/Source/Core/VideoBackends/OGL/OGLGfx.h
++++ b/Source/Core/VideoBackends/OGL/OGLGfx.h
+@@ -3,6 +3,9 @@
+ 
+ #pragma once
+ 
++#ifdef ANDROID
++#include "VideoBackends/OGL/OGLFrameDoubler.h"
++#endif
+ #include "VideoCommon/AbstractGfx.h"
+ #include "VideoCommon/Constants.h"
+ 
+@@ -104,6 +107,9 @@ private:
+ 
+   std::unique_ptr<GLContext> m_main_gl_context;
+   std::unique_ptr<OGLFramebuffer> m_system_framebuffer;
++#ifdef ANDROID
++  FrameDoubler m_frame_doubler;
++#endif
+   std::array<const OGLTexture*, VideoCommon::MAX_PIXEL_SHADER_SAMPLERS> m_bound_textures{};
+   std::array<const AbstractTexture*, VideoCommon::MAX_COMPUTE_SHADER_SAMPLERS>
+       m_bound_image_textures{};
 diff --git a/Source/Core/VideoCommon/Assets/CustomAssetCache.cpp b/Source/Core/VideoCommon/Assets/CustomAssetCache.cpp
 index 3b15d57..4a04ba0 100644
 --- a/Source/Core/VideoCommon/Assets/CustomAssetCache.cpp
@@ -1630,6 +1748,38 @@ index 8ab5463..84c1a8d 100644
        current_y += DrawMessage(index++, msg, ImVec2(current_x, current_y), time_left);
    }
  }
+diff --git a/Source/Core/VideoCommon/PerformanceMetrics.cpp b/Source/Core/VideoCommon/PerformanceMetrics.cpp
+index fccc8ae..6f478da 100644
+--- a/Source/Core/VideoCommon/PerformanceMetrics.cpp
++++ b/Source/Core/VideoCommon/PerformanceMetrics.cpp
+@@ -319,7 +319,11 @@ void PerformanceMetrics::DrawImGuiStats(const float backbuffer_scale)
+         window_x -= ImGui::GetWindowWidth() + window_padding;
+       clamp_window_position();
+       if (g_ActiveConfig.bShowFPS)
++      {
+         ImGui::TextColored(ImVec4(r, g, b, 1.0f), "FPS:%7.2lf", fps);
++        if (const int shown = g_shown_pictures; shown > 0)
++          ImGui::TextColored(ImVec4(r, g, b, 1.0f), "Shown:%5d", shown);
++      }
+       if (g_ActiveConfig.bShowFTimes)
+       {
+         ImGui::TextColored(ImVec4(r, g, b, 1.0f), "dt:%6.2lfms",
+diff --git a/Source/Core/VideoCommon/PerformanceMetrics.h b/Source/Core/VideoCommon/PerformanceMetrics.h
+index 538360a..45f22ba 100644
+--- a/Source/Core/VideoCommon/PerformanceMetrics.h
++++ b/Source/Core/VideoCommon/PerformanceMetrics.h
+@@ -15,6 +15,11 @@ namespace Core
+ class System;
+ }
+ 
++// Pictures shown a second, with predicted ones. 0 while they are off.
++inline std::atomic<int> g_shown_pictures{};
++// Whether the graphics driver can predict pictures.
++inline std::atomic<bool> g_can_predict_pictures{};
++
+ class PerformanceMetrics
+ {
+ public:
 diff --git a/Source/Core/VideoCommon/TextureCacheBase.cpp b/Source/Core/VideoCommon/TextureCacheBase.cpp
 index c5d6096..7c5a1d1 100644
 --- a/Source/Core/VideoCommon/TextureCacheBase.cpp
