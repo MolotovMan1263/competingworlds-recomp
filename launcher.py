@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import filedialog
@@ -18,7 +19,7 @@ from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from recomp import KIT, default_work, look, settings  # noqa: E402
+from recomp import KIT, default_work, hdpack, look, settings  # noqa: E402
 from recomp.disc import Disc, DiscError  # noqa: E402
 from recomp.gamepad import Gamepad  # noqa: E402
 
@@ -43,6 +44,7 @@ PAD_NAMES = {"Pad N": "Pad up", "Pad S": "Pad down", "Pad W": "Pad left", "Pad E
              "Right Y+": "RS up", "Right Y-": "RS down", "Right X-": "RS left", "Right X+": "RS right",
              "Shoulder L": "LB", "Shoulder R": "RB", "Trigger L": "LT", "Trigger R": "RT", "Thumb L": "LS click", "Thumb R": "RS click"}
 KEY_COMMANDS = {"Return": "act", "space": "act", "Escape": "back", "BackSpace": "back"}
+PREFETCH_GB = 15  # a PC with 16 GB reports a bit less
 WAIT = 5000  # milliseconds to press something for a new button
 
 
@@ -100,13 +102,14 @@ class Launcher:
         self.step, self.share, self.span, self.shown = "", 0.0, (0.0, 0.0), None
         self.waiting = None  # the controls row that waits for a new button
         self.pad, self.held = Gamepad(), set()
+        self.pack, self.looking = None, False  # number of textures in the chosen pack, once counted
         self.later = []  # results from other threads, handled in tick()
         self.closed = False
         root.title("Competing Worlds")
         root.resizable(False, False)
         self.canvas = tk.Canvas(root, width=look.WIDTH, height=look.HEIGHT, highlightthickness=0, bg="#0b1030")
         self.canvas.pack()
-        self.look = look.Look(self.canvas, self.art)
+        self.look = look.Look(self.canvas, self.art, self.settings.graphics_switch("HiresTextures"))
         root.iconphoto(True, self.look.icon)
         self.spots = []
         root.bind("<Key>", self.key)
@@ -195,7 +198,32 @@ class Launcher:
             switch("Widescreen", "SymphoniaWidescreen", True, "Shows more of the world on a 16:9 screen."),
             switch("60 fps overworld", "SymphoniaWorld60fps", False, "The original draws the overworld at 30."),
             switch("Background blur", "SymphoniaBlur", True, "The original blurs distant scenery in towns and dungeons."),
-            switch("Skip the intro", "SymphoniaSkipIntro", True, "Goes straight to the title screen.")]
+            switch("Skip the intro", "SymphoniaSkipIntro", True, "Goes straight to the title screen."),
+            Row("HD textures", "On" if s.graphics_switch("HiresTextures") else "Off", self.open_textures,
+                "Use a texture pack that you downloaded.")]
+
+    def page_textures(self):
+        s, folder = self.settings, hdpack.target(self.work / "user")
+        own = None if folder else hdpack.by_hand(self.work / "user")
+        on, first = s.graphics_switch("HiresTextures"), s.graphics_switch("CacheHiresTextures")
+        there = bool(own) or bool(folder and folder.is_dir())
+        hint = "Choose the unpacked folder of a pack made for Dolphin. It stays where it is."
+        if self.looking:
+            value, ink = "Looking...", "gold"
+        elif there:
+            value, ink = f"{self.pack:,} textures" if self.pack else "Chosen", "teal"
+            hint = f"In use from {folder or own}"
+        else:
+            value, ink = ("The folder is gone", "red") if folder else ("Not chosen", "red")
+        enough = hdpack.memory() >= PREFETCH_GB
+        return "HD textures", [
+            Row("Texture pack", value, None if self.looking else self.choose_pack, hint, ink),
+            Row("HD textures", "On" if on else "Off", (lambda: self.set_textures(not on)) if there or on else None,
+                "Off shows the original textures again. The pack is kept."),
+            Row("Load all first", "On" if first else "Off" if enough else "Needs 16 GB of memory",
+                (lambda: s.set_graphics_switch("CacheHiresTextures", not first)) if enough or first else None,
+                "Stops flickering in skits. The game starts later and uses much more memory."),
+            Row("Find a pack", act=lambda: webbrowser.open(hdpack.PACKS), hint="Opens a web page with a pack for this game. It isn't ours.")]
 
     def page_controls(self):
         rows = []
@@ -258,14 +286,14 @@ class Launcher:
             self.waiting = None
             self.draw()
         elif self.page != "home":
-            self.go("home")
+            self.go("display" if self.page == "textures" else "home")
 
     def act(self):
         row = self.rows()[1][self.at]
         if not row.act:
             return
         self.message = ""
-        if self.game and self.page in ("display", "controls", "bonuses", "cheats"):
+        if self.game and self.page in ("display", "textures", "controls", "bonuses", "cheats"):
             self.message = "Close the game first. It would overwrite your changes."
         else:
             row.act()
@@ -294,6 +322,55 @@ class Launcher:
         self.discs[number] = str(Path(path).resolve())
         self.work.mkdir(parents=True, exist_ok=True)
         self.state_file.write_text(json.dumps({**self.state(), f"disc{number}": self.discs[number]}, indent=1))
+
+    def open_textures(self):
+        self.go("textures")
+        folder = hdpack.target(self.work / "user") or hdpack.by_hand(self.work / "user")
+        if folder and self.pack is None:
+            self.look_through(folder, new=False)
+
+    def set_textures(self, on):
+        self.settings.set_graphics_switch("HiresTextures", on)
+        self.new_look()
+
+    def choose_pack(self):
+        path = filedialog.askdirectory(parent=self.root, title="Choose the folder of the texture pack", mustexist=True)
+        if path:
+            self.look_through(path)
+
+    def look_through(self, path, new=True):
+        """Counts the textures, which can take a while on a slow drive, and uses the pack if it is new."""
+        if self.looking:
+            return
+        self.looking = True
+
+        def finish(result, problem):
+            self.looking = False
+            if problem and new:
+                self.message = problem
+            if not result:
+                return
+            folder, count, fits = result
+            try:
+                if new:
+                    hdpack.use(self.work / "user", folder)
+                    self.settings.set_graphics_switch("HiresTextures", True)
+                    self.message = "Ready. It is used the next time you play." if fits else \
+                        "Ready, but this pack may be for another game or region."
+                self.pack = count
+                if self.look.disc and (new or not (self.art / look.HD).exists()):
+                    threading.Thread(target=self.make_hd, daemon=True).start()
+            except (hdpack.PackError, OSError) as reason:
+                self.message = str(reason)
+
+        def run():
+            result, problem = None, ""
+            try:
+                result = hdpack.inspect(path)
+            except (hdpack.PackError, OSError) as reason:
+                problem = str(reason)
+            self.later.append(lambda: finish(result, problem))
+        threading.Thread(target=run, daemon=True).start()
 
     def start_build(self):
         if self.game:
@@ -338,11 +415,22 @@ class Launcher:
         try:
             look.make(self.work / "game/disc1", self.art)
             self.later.append(self.new_look)
+            self.make_hd()
         except Exception as problem:
             (self.work / "launcher-art.log").write_text(repr(problem))
 
+    def make_hd(self):
+        """The launcher's lettering in the font of the chosen pack. Also outside the window's thread."""
+        folder = hdpack.target(self.work / "user") or hdpack.by_hand(self.work / "user")
+        if folder and folder.is_dir():
+            try:
+                look.make_hd(self.work / "game/disc1", self.art, folder)
+            except Exception as problem:
+                (self.work / "launcher-art.log").write_text(repr(problem))
+            self.later.append(self.new_look)
+
     def new_look(self):
-        self.look = look.Look(self.canvas, self.art)
+        self.look = look.Look(self.canvas, self.art, self.settings.graphics_switch("HiresTextures"))
         self.root.iconphoto(True, self.look.icon)
 
     def play(self):

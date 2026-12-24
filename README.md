@@ -18,6 +18,8 @@ Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to
 - A launcher for PC with disc setup, display settings, button mapping, bonuses and cheats
 - An Android launcher with its own art: saves with export and import, button mapping, save backups
 - Optional Grade Shop bonuses from the start, cheats, fast forward, intro skip
+- Press Start to skip any movie, including the narration of a new game
+- Use an HD texture pack that you downloaded
 - On dual-screen Android devices: a live map, party and enemy HP on the lower screen
 
 On PC the settings are in the launcher, and you change them before you play. On Android they are also in the pause menu.
@@ -67,6 +69,17 @@ The processor needs AVX2 (Intel from 2013, AMD from 2015). For an older one, add
 Xbox controllers work right away. On the keyboard: arrows to move, X = A, Z = B, C = X, S = Y, Enter = Start.
 F11 or Alt+Enter switches full screen. Settings and saves are in `C:\tw\user`. Leave the disc 2 ISO where it is, the game reads it from there.
 
+## HD textures
+
+The game can use texture packs made for Dolphin, as PNG or DDS files. Download one yourself, unpack it, and choose its
+folder under **Display > HD textures** on PC, or **Resolution > HD textures** on Android. The pack stays where it is and is never changed. This project doesn't include or
+host any packs. If the pack has the game's menu font, the launcher uses it too.
+
+If skits flicker on PC, turn on **Load all first**. It needs 16 GB of memory.
+
+On Android, most packs need a graphics chip that supports BC7 textures. The AYN Thor's does. Unpack the pack on a PC and
+copy its folder to the device: PandaVenom's v0.96 takes 9.4 GB unpacked. This is new and hasn't been tried on a device yet.
+
 ## Windows: the download that needs no other tools
 
     python build.py windows
@@ -95,6 +108,7 @@ at the version you built.
 
 For a release, raise `VERSION` in `build.py` and add `--key key.properties`, a file outside this repository with
 `keystore`, `storepass`, `keyalias` and `keypass`. The result is `C:\tw\CompetingWorlds-<version>.apk`.
+Attach `recompa.json` from the same folder to the release too: the [Recompa](https://recompa.app) catalog reads it.
 
 The app is the same for every device. If the device has a second screen of its own, the map and party appear there.
 With any other second display, such as a TV, that is off until you turn on **Lower screen** in the pause menu.
@@ -121,6 +135,8 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
 - **PC launcher:** building from an empty folder, stopping and going on, settings reaching the game. On one PC.
 - **Windows download:** builds the whole game from both discs with only its own files, and runs it as fast as the version built
   with Visual Studio. On one PC, which also has developer tools installed.
+- **HD textures:** PandaVenom's pack (v0.96, 7,030 textures) in a story scene, a town, a battle and on the overworld, on one PC.
+  It cost little or no speed there. Not yet on Android.
 - **PC:** story scenes, towns, the overworld, battles, saving and the change to disc 2, in short sessions.
   Nobody has played it from start to finish yet.
 - **Android:** it builds, and the launcher passes its tests on a PC. It has been played on an AYN Odin 2 Portal and an AYN Thor (8 Gen 2), but not from start to finish.

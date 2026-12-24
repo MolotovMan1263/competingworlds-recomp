@@ -1,0 +1,24 @@
+{
+  "$schema": "https://recompa.app/schema/recompa.json",
+  "format": 1,
+  "kind": "port",
+  "name": "Competing Worlds",
+  "game": "Tales of Symphonia",
+  "original_platform": "gamecube",
+  "type": "recomp",
+  "license": "GPL-3.0",
+  "description": "Unofficial recompilation of Tales of Symphonia with widescreen, an optional 60 fps overworld, and a live map and party status on the lower screen of dual-screen handhelds. Needs both of your own USA GameCube discs, and builds the game from them once on the device.",
+  "genres": ["rpg"],
+  "dual_screen": true,
+  "asset_pattern": "(?i)^CompetingWorlds-[\\d.]+\\.apk$",
+  "assets": [
+    {
+      "id": "game",
+      "label": "Both discs of Tales of Symphonia (GameCube, USA)",
+      "accepted": [],
+      "manual": true,
+      "delivery": { "mode": "in_app_picker" },
+      "instructions_md": "You need dumps of **both of your own discs**: GameCube, USA version (`GQSEAF`, revision 0), as ISO or RVZ.\n\n1. Put both files directly in one folder on the device.\n2. Open the app and choose that folder.\n3. Wait while the app builds the game. This happens once, takes about 15 to 20 minutes on a Snapdragon 8 Gen 2 and needs about 700 MB of free space. Keep the app open and the device on its charger.\n4. Press **Play**."
+    }
+  ]
+}

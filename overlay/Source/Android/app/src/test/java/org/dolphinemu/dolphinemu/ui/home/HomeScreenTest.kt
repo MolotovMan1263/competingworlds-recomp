@@ -33,6 +33,9 @@ class HomeScreenTest {
         override fun play() { calls += "play" }
         override fun setWidescreen(wide: Boolean) { calls += "wide $wide" }
         override fun setResolution(scale: Int) { calls += "res$scale" }
+        override fun choosePack() { calls += "pack" }
+        override fun setTextures(on: Boolean) { calls += "textures $on" }
+        override fun findPack() { calls += "find" }
         override fun changeButton(control: PadControl) { calls += "change ${control.name}" }
         override fun goBack() { calls += "back" }
         override fun resetButtons() { calls += "reset" }
@@ -675,5 +678,84 @@ class HomeScreenTest {
         assertEquals("R1", MappingText.describe("`Android/0/Odin:Button R1`"))
         assertEquals("Not set", MappingText.describe(""))
         assertEquals("Disc (1).iso", HomeView.fileName("content://x/tree/primary%3AS/document/primary%3AS%2FDisc%20(1).iso"))
+    }
+
+    @Test
+    fun texturePage() {
+        val states = mapOf(
+            "none" to TextureState(), "looking" to TextureState(looking = true),
+            "chosen" to TextureState("GQS", 12345, on = true),
+            "gone" to TextureState("", 12345, on = true, gone = true),
+            "long" to TextureState("Tales-of-Symphonia-GQS_v0.96 with 4K backgrounds", 123456, on = true)
+        )
+        for ((name, textures) in states) {
+            val view = home(ready.copy(textures = textures, resolution = 6))
+            view.show(HomeSection.RESOLUTION)
+            layOut(view)
+            if (name == "chosen") shoot(view, "17-resolution")
+            view.findViewWithTag<View>("textures").performClick()
+            assertEquals(HomeSection.TEXTURES, view.open)
+            layOut(view)
+            shoot(view, "17-textures-$name")
+            calls.clear()
+            for (row in listOf("pack", "on", "find")) view.findViewWithTag<View>(row).performClick()
+            val expected = when (name) {
+                "none" -> listOf("pack", "pack", "find")
+                "looking" -> listOf("pack", "find")
+                else -> listOf("pack", "textures false", "find")
+            }
+            assertEquals(name, expected, calls.toList())
+            assertTrue(view.back())
+            assertEquals(HomeSection.RESOLUTION, view.open)
+        }
+    }
+
+    @Test
+    fun texturePacksAreRecognised() {
+        val known = setOf("0240aa245d92b6d7")
+        fun problem(vararg files: String) =
+            runCatching { TexturePack.inspect(arrayOf(*files), known) }.exceptionOrNull()?.message ?: ""
+        val root = "content://com.android.externalstorage.documents/tree/primary%3AGQS"
+        assertEquals(
+            TexturePack.Found(3, true),
+            TexturePack.inspect(
+                arrayOf(
+                    "$root/a/tex1_64x64_0240AA245D92B6D7_14.dds", "$root/tex1_64x64_m_1111111111111111_2222222222222222_9.png",
+                    "$root/tex1_8x8_\$_1111111111111111_9.png", "$root/preview.png"
+                ), known
+            )
+        )
+        assertFalse(TexturePack.inspect(arrayOf("$root/tex1_64x64_1111111111111111_14.dds"), known).fits)
+        assertTrue(problem("$root/GQS_v0.96.7z").startsWith("Unpack"))
+        assertTrue(problem("$root/GQSEAF_12345678_14.png").contains("old format"))
+        assertTrue(problem("$root/holiday.png").startsWith("There are no textures"))
+        assertTrue(problem().startsWith("There are no textures"))
+    }
+
+    /** Needs a real pack: its folder of letters is named in the environment. */
+    @Test
+    fun packFont() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val made = File(app.filesDir, "hdfont.png")
+        val pack = System.getenv("HD_FONT")?.let { File(it).listFiles() }?.map { it.path.replace('\\', '/') }?.toTypedArray()
+        try {
+            if (pack != null) {
+                HdFont.make(app, pack) { File(it).readBytes() }
+                assertTrue(made.exists())
+                GameArt.reload()
+                for (section in listOf(null, HomeSection.SAVES, HomeSection.CONTROLS, HomeSection.TEXTURES)) {
+                    val view = home(ready.copy(textures = TextureState("GQS", 7030, on = true)))
+                    view.show(section)
+                    layOut(view)
+                    shoot(view, "18-font-${section?.name?.lowercase() ?: "home"}")
+                }
+            }
+            // A pack without letters, or with broken files, gives the usual font back.
+            HdFont.make(app, arrayOf("a/tex1_24x24_02c0c2f208d90cf3_68a5e3ec0de32714_8.dds", "a/other.png")) { ByteArray(200) }
+            assertFalse(made.exists())
+        } finally {
+            made.delete()
+            GameArt.reload()
+        }
     }
 }

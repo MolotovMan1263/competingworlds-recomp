@@ -6,13 +6,15 @@ import java.io.File
 import org.dolphinemu.dolphinemu.recomp.BuildProgress
 import java.util.Date
 
-enum class HomeSection(val title: String) {
+/** The app's screens. Those without [inMenu] are opened from another screen. */
+enum class HomeSection(val title: String, val inMenu: Boolean = true) {
     PLAY("Play"),
     SAVES("Saves"),
     RESOLUTION("Resolution"),
     CONTROLS("Controls"),
     DISCS("Discs"),
-    ADVANCED("Advanced")
+    ADVANCED("Advanced"),
+    TEXTURES("HD textures", false)
 }
 
 /** One party member as the game's Load screen shows them. [id] is 1 for Lloyd to 9 for Kratos. */
@@ -37,6 +39,7 @@ data class HomeState(
     val saves: List<SaveSlot> = emptyList(),
     val resolution: Int = 1,
     val widescreen: Boolean = true,
+    val textures: TextureState = TextureState(),
     val gamepad: String? = null,
     /** The input that triggers each GameCube control, e.g. Z to "R1". */
     val mapping: Map<PadControl, String> = emptyMap(),

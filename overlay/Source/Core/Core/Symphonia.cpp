@@ -80,6 +80,7 @@ constexpr u16 MODE_FIELD = 0x87;
 constexpr u16 MODE_WORLD = 0x8A;
 // Asking for a screen is done by writing its number without 0x80.
 constexpr u16 MODE_BOOT = 0, ASK_INTRO = 5, MODE_INTRO = 0x85;
+constexpr u32 MOVIE_CAN_SKIP = 0x8035A718;  // the movie player ends the movie on Start if this is set
 constexpr u32 SKIP_INTRO_LIMIT = 60 * 60;  // frames, in case something needs an answer
 std::atomic<bool> s_press_start = false;
 // The battle module's fighters. The party comes first, in party order.
@@ -355,6 +356,9 @@ void ApplyFrame(const Core::CPUThreadGuard& guard)
   if (world_loaded)
     Apply(guard, FIELD_VALUES, wide);
   SkipIntro(guard);
+  // The game sets this for the opening movie only. All movies are played by the same screen.
+  if (MMU::HostRead<u16>(guard, GAME_MODE) == MODE_INTRO)
+    MMU::HostWrite<u8>(guard, 1, MOVIE_CAN_SKIP);
   ApplyCheats(guard, battle_loaded);
   static u32 s_frame = 0;
   if (++s_frame % 8 != 0)

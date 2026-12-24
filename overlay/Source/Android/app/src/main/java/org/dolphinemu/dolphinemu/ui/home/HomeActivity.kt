@@ -6,6 +6,7 @@ import org.dolphinemu.dolphinemu.recomp.DeviceBuild
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.Lifecycle
 import android.content.pm.PackageManager
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.view.InputDevice
@@ -31,6 +32,7 @@ import org.dolphinemu.dolphinemu.features.input.model.controlleremu.EmulatedCont
 import org.dolphinemu.dolphinemu.features.settings.model.BooleanSetting
 import org.dolphinemu.dolphinemu.features.settings.model.IntSetting
 import org.dolphinemu.dolphinemu.features.settings.model.NativeConfig
+import org.dolphinemu.dolphinemu.features.settings.model.StringSetting
 import org.dolphinemu.dolphinemu.features.settings.ui.MenuTag
 import org.dolphinemu.dolphinemu.features.settings.ui.SettingsActivity
 import org.dolphinemu.dolphinemu.model.GameFile
@@ -38,6 +40,7 @@ import org.dolphinemu.dolphinemu.services.GameFileCacheManager
 import org.dolphinemu.dolphinemu.ui.main.MainPresenter
 import org.dolphinemu.dolphinemu.ui.main.MainView
 import org.dolphinemu.dolphinemu.utils.AfterDirectoryInitializationRunner
+import org.dolphinemu.dolphinemu.utils.ContentHandler
 import org.dolphinemu.dolphinemu.utils.DirectoryInitialization
 import org.dolphinemu.dolphinemu.utils.PermissionsHandler
 import java.io.File
@@ -59,6 +62,11 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
     ) { uri -> if (uri != null) whenReady { exportSave(pickedSlot, uri) } }
     private val importFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) whenReady { readImport(pickedSlot, uri) }
+    }
+
+    private var textures = TextureState()
+    private val pickPack = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) whenReady { readPack(uri) }
     }
 
     /** Opened from the pause menu to show one screen, so going back returns to the game. */
@@ -111,6 +119,7 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
         presenter.onResume()
         whenReady {
             loadSaves()
+            loadPack()
             refresh()
         }
     }
@@ -186,6 +195,7 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
                 saves = saves,
                 resolution = IntSetting.GFX_EFB_SCALE.int,
                 widescreen = BooleanSetting.SYMPHONIA_WIDESCREEN.boolean,
+                textures = textures.copy(on = BooleanSetting.GFX_HIRES_TEXTURES.boolean),
                 gamepad = findGamepad(),
                 mapping = readMapping(),
                 touchButtons = BooleanSetting.MAIN_SHOW_INPUT_OVERLAY.boolean,
@@ -252,6 +262,86 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
 
     override fun setWidescreen(wide: Boolean) =
         save { BooleanSetting.SYMPHONIA_WIDESCREEN.setBoolean(NativeConfig.LAYER_BASE, wide) }
+
+    override fun choosePack() = whenReady { openPicker { pickPack.launch(null) } }
+
+    override fun setTextures(on: Boolean) {
+        save { BooleanSetting.GFX_HIRES_TEXTURES.setBoolean(NativeConfig.LAYER_BASE, on) }
+        HdFont.setOn(this, on)
+        redraw()
+    }
+
+    override fun findPack() {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(TexturePack.PAGE)))
+        } catch (_: android.content.ActivityNotFoundException) {
+            say("This device has no web browser.")
+        }
+    }
+
+    /** Checks that the chosen pack is still there. */
+    private fun loadPack() {
+        val folder = StringSetting.SYMPHONIA_TEXTURES.string
+        if (folder.isEmpty() || textures.looking) return
+        val count = PreferenceManager.getDefaultSharedPreferences(this).getInt(KEY_TEXTURES, 0)
+        lifecycleScope.launch {
+            val name = withContext(Dispatchers.IO) { ContentHandler.getDisplayName(Uri.parse(folder)) }
+            if (textures.looking) return@launch
+            textures = TextureState(name ?: "", count, gone = name == null)
+            refresh()
+        }
+    }
+
+    private fun readPack(uri: Uri) {
+        textures = textures.copy(looking = true)
+        refresh()
+        lifecycleScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                runCatching {
+                    val known = assets.open("hdpack.txt").bufferedReader().use { it.readText().split(Regex("\\s+")).toSet() }
+                    val files = ContentHandler.doFileSearch(uri.toString(), TexturePack.EXTENSIONS, true)
+                    files to TexturePack.inspect(files, known)
+                }
+            }
+            textures = textures.copy(looking = false)
+            refresh()
+            val dialog = MaterialAlertDialogBuilder(this@HomeActivity)
+            found.onSuccess { (files, pack) ->
+                if (pack.fits) return@launch usePack(uri, pack.count, files)
+                dialog.setTitle("Use this pack?").setMessage("It looks like it was made for another game.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Use it") { _, _ -> usePack(uri, pack.count, files) }.show()
+            }.onFailure {
+                dialog.setTitle("Can't use this folder").setMessage(it.message ?: "It couldn't be read.")
+                    .setPositiveButton("OK", null).show()
+            }
+        }
+    }
+
+    private fun usePack(uri: Uri, count: Int, files: Array<String>) {
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) {
+            return say("This folder can't be used. Copy the pack to the device or its SD card.")
+        }
+        PreferenceManager.getDefaultSharedPreferences(this).edit().putInt(KEY_TEXTURES, count).apply()
+        save {
+            StringSetting.SYMPHONIA_TEXTURES.setString(NativeConfig.LAYER_BASE, uri.toString())
+            BooleanSetting.GFX_HIRES_TEXTURES.setBoolean(NativeConfig.LAYER_BASE, true)
+        }
+        loadPack()
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    HdFont.make(applicationContext, files) { path ->
+                        contentResolver.openInputStream(ContentHandler.unmangle(path))?.use { it.readBytes() }
+                    }
+                }
+            }
+            HdFont.setOn(this@HomeActivity, true)
+            redraw()
+        }
+    }
 
     override fun changeButton(control: PadControl) = whenReady {
         capture = ButtonCapture(control, { step -> home.showCapture(control, step) }) {
@@ -455,6 +545,7 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
         private const val GAME_ID = "GQSEAF"
         private const val KEY_SECTION = "section"
         private const val KEY_SLOT = "slot"
+        private const val KEY_TEXTURES = "symphonia_texture_count"
         private const val KEY_SET_UP = "symphonia_home_set_up"
     }
 }

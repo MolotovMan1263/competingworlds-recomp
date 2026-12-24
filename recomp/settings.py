@@ -78,6 +78,7 @@ class Settings:
         self.core = Ini(self.user / "Config/Dolphin.ini")
         self.pad = Ini(self.user / "Config/GCPadNew.ini")
         self.video = Ini(self.user / "config.ini")
+        self.graphics = Ini(self.user / "Config/GFX.ini")
 
     def switch(self, name, default):
         return self.core.get("Core", name, str(default)).lower() == "true"
@@ -99,6 +100,12 @@ class Settings:
         if not self.video.get("Video", "resolution"):
             self.video.set("Video", "resolution", self.resolution, "")
         self.video.set("Video", key, value, "")
+
+    def graphics_switch(self, name):
+        return self.graphics.get("Settings", name, "False").lower() == "true"
+
+    def set_graphics_switch(self, name, on):
+        self.graphics.set("Settings", name, str(bool(on)))
 
     @property
     def resolution(self):

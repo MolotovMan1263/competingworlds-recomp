@@ -64,7 +64,10 @@ class GameArt private constructor(context: Context) {
     private val fill = GenericArt.fill()
     private val corners = listOf("tl", "tr", "bl", "br").mapNotNull { load("corner_$it.png") }
     private val digits = load("digits.png")
-    private val font = load("font.png")
+    private val font = if (fromDisc) HdFont.over(context, load("font.png")) else null
+    /** How much larger the letters are than on the disc: 1, or 2 with the font of a texture pack. */
+    private val scale = (font?.width ?: 0) / (16 * CELL)
+    private val cell = CELL * scale
 
     /** Left edge and width of each letter of [font] inside its cell. */
     private val glyphs = HashMap<Char, IntArray>()
@@ -76,9 +79,9 @@ class GameArt private constructor(context: Context) {
 
     init {
         if (font != null) for (code in 33..122) {
-            val left = (code - 32) % 16 * CELL
-            val top = (code - 32) / 16 * CELL
-            val used = (0 until CELL).filter { x -> (0 until CELL).any { y -> Color.alpha(font.getPixel(left + x, top + y)) > 96 } }
+            val left = (code - 32) % 16 * cell
+            val top = (code - 32) / 16 * cell
+            val used = (0 until cell).filter { x -> (0 until cell).any { y -> Color.alpha(font.getPixel(left + x, top + y)) > 96 } }
             if (used.isNotEmpty()) glyphs[code.toChar()] = intArrayOf(used.first(), used.last() - used.first() + 1)
         }
     }
@@ -112,7 +115,7 @@ class GameArt private constructor(context: Context) {
     private fun advance(c: Char, size: Float, stretch: Float): Float {
         val s = size / 24f * stretch
         if (c == ' ') return 9 * s
-        return glyphs[c]?.let { it[1] * s } ?: measureLetters(c.toString(), size, stretch)
+        return glyphs[c]?.let { it[1] * s / scale } ?: measureLetters(c.toString(), size, stretch)
     }
 
     private fun measureLetters(text: String, size: Float, stretch: Float): Float {
@@ -136,10 +139,10 @@ class GameArt private constructor(context: Context) {
         for (c in text) {
             val glyph = glyphs[c]
             if (glyph != null) {
-                val left = (c.code - 32) % 16 * CELL + glyph[0]
-                val top = (c.code - 32) / 16 * CELL
-                src.set(left, top, left + glyph[1], top + CELL)
-                dst.set(at, y - s, at + glyph[1] * s * stretch, y + size + s)
+                val left = (c.code - 32) % 16 * cell + glyph[0]
+                val top = (c.code - 32) / 16 * cell
+                src.set(left, top, left + glyph[1], top + cell)
+                dst.set(at, y - s, at + glyph[1] * s / scale * stretch, y + size + s)
                 paint.colorFilter = tint(color)
                 paint.alpha = alpha
                 canvas.drawBitmap(font, src, dst, paint)

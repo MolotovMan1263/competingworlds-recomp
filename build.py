@@ -32,7 +32,7 @@ from recomp.disc import Disc, DiscError  # noqa: E402
 GAME = "GQSEAF"
 UPSTREAM = "https://github.com/ExpansionPak/ModernGekko.git"
 COMMIT = "a2e4e2b026a68d4848f20ebf16f0e0ddeb573957"  # its submodules pin everything else
-VERSION, VERSION_CODE = "0.1.0", 1  # of the app; raise both for each release
+VERSION, VERSION_CODE = "0.2.0", 2  # of the app; raise both for each release
 LLVM = "20.1.8"  # the compiler inside the app that builds on the device
 LLVM_SHA256 = "6898f963c8e938981e6c4a302e83ec5beb4630147c7311183cf61069af16333d"
 UNUSED = ["Externals/Qt", "Externals/mGBA/mgba", "Externals/FFmpeg-bin", "Externals/gtest"]
@@ -469,6 +469,7 @@ class Build:
         if self.args.key and suffix:
             self.gradle(":app:assembleRelease", *version, extra=self.signing())
             out, made = self.work / f"CompetingWorlds-{VERSION}.apk", "release/app-release.apk"
+            shutil.copyfile(HERE / "recompa.json", self.work / "recompa.json")  # goes into the release next to the app
         else:
             self.gradle(":app:assembleDebug", *version)
             out, made = self.work / f"CompetingWorlds{suffix}.apk", "debug/app-debug.apk"

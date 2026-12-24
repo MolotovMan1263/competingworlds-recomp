@@ -27,6 +27,9 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         fun play()
         fun setResolution(scale: Int)
         fun setWidescreen(wide: Boolean)
+        fun choosePack() = Unit
+        fun setTextures(on: Boolean) = Unit
+        fun findPack() = Unit
         fun changeButton(control: PadControl)
         fun resetButtons()
         fun setTouchButtons(shown: Boolean)
@@ -65,7 +68,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
     private var capture: CaptureView? = null
 
     init {
-        for (pair in HomeSection.entries.chunked(2)) {
+        for (pair in HomeSection.entries.filter { it.inMenu }.chunked(2)) {
             val line = LinearLayout(context).apply { clipChildren = false }
             for (entry in pair) line.addView(menuEntry(entry), LinearLayout.LayoutParams(0, px(38), 1f))
             menu.addView(line)
@@ -96,7 +99,11 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         background = BannerDrawable(art, section != null)
         menu.visibility = if (section == null) VISIBLE else GONE
         screen.visibility = if (section == null) GONE else VISIBLE
-        wantedFocus = if (section == null) (from ?: HomeSection.PLAY).name else null
+        wantedFocus = when {
+            section == null -> (from ?: HomeSection.PLAY).name
+            from == HomeSection.TEXTURES -> "textures"
+            else -> null
+        }
         screen.removeAllViews()
         build()
         actions.screenChanged(section)
@@ -105,7 +112,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
     /** Returns false when already on the home screen. */
     fun back(): Boolean {
         if (open == null) return false
-        show(null)
+        show(if (open == HomeSection.TEXTURES) HomeSection.RESOLUTION else null)
         return true
     }
 
@@ -164,6 +171,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
                 HomeSection.CONTROLS -> buildControls()
                 HomeSection.DISCS -> buildDiscs()
                 HomeSection.ADVANCED -> buildAdvanced()
+                HomeSection.TEXTURES -> buildTextures()
             }
         }
         // Views can't take focus until they have a size.
@@ -293,7 +301,36 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         row(list, "wide", "Widescreen", end = if (state.widescreen) "On" else "Off") {
             actions.setWidescreen(!state.widescreen)
         }
+        row(list, "textures", "HD textures", end = if (state.textures.on) "On" else "Off") { show(HomeSection.TEXTURES) }
         info("Higher is sharper but uses more battery. If the game slows down, go lower.")
+    }
+
+    private fun buildTextures() {
+        header("HD textures")
+        val pack = state.textures
+        val list = list()
+        val detail = when {
+            pack.looking -> "Looking..."
+            pack.gone -> "The folder is gone"
+            pack.name == null -> "Not chosen"
+            else -> "${pack.name}, %,d textures".format(pack.count)
+        }
+        row(
+            list, "pack", "Pack", detail,
+            detailColor = if (pack.gone && !pack.looking) HomeColors.LOW else HomeColors.WHITE
+        ) { if (!pack.looking) actions.choosePack() }
+        row(list, "on", "HD textures", end = if (pack.on) "On" else "Off") {
+            if (pack.name != null || pack.on) actions.setTextures(!pack.on) else actions.choosePack()
+        }
+        row(list, "find", "Find one", "Opens a web page that isn't ours") { actions.findPack() }
+        info(
+            when {
+                pack.looking -> "Large packs can take a while to look through."
+                pack.gone -> "Choose the folder again, or put its SD card back."
+                pack.name == null -> "Unpack a pack made for Dolphin on this device, then choose its folder."
+                else -> "The pack stays in its folder. Skits may flicker. If the game gets slow, turn this off."
+            }
+        )
     }
 
     private fun buildControls() {

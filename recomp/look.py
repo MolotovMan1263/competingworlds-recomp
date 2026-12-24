@@ -8,12 +8,13 @@ import tkinter as tk
 import tkinter.font
 from pathlib import Path
 
-from . import assets, textures
+from . import assets, hdpack, textures
 
 WIDTH, HEIGHT = 1280, 720
 INK = {"white": (240, 236, 224), "gold": (240, 176, 100), "teal": (110, 226, 206), "grey": (130, 134, 160), "red": (240, 120, 110)}
 SIZES = {"text": 1.3, "title": 2.2}
 CELL = 26
+HD = "hd"  # the folder for lettering from a texture pack
 POSTER = (0x38280, 5, 401, 319, 109, 153)  # texture list and number in the map, then the part of it
 PLAIN_FONT = "Segoe UI Semibold"
 
@@ -114,28 +115,56 @@ def make(game, folder):
         textures.png(str(folder / "icon.png"), 96, 96, b"".join(rgba[((26 + i) * w + 7) * 4:((26 + i) * w + 103) * 4] for i in range(96)))
     except (OSError, subprocess.SubprocessError):
         pass  # it's only a joke
+    lettering(folder, *assets.font((Path(game) / "files" / assets.FONT).read_bytes()))
+
+
+def make_hd(game, folder, pack):
+    """Makes the lettering again from the font in a texture pack. Characters that the pack lacks stay as on the disc."""
+    folder = Path(folder) / HD
+    shutil.rmtree(folder, ignore_errors=True)
+    letters = hdpack.font(pack)
+    if not letters:
+        return
     w, h, rgba = assets.font((Path(game) / "files" / assets.FONT).read_bytes())
+    rows = []
+    for y in range(h):
+        row = b"".join(rgba[at:at + 4] * 2 for at in range(y * w * 4, (y + 1) * w * 4, 4))
+        rows += [row, row]
+    sheet = bytearray(b"".join(rows))
+    for letter, pixels in letters.items():
+        cell = ord(letter) - 32
+        for y in range(48):
+            at = ((cell // 16 * CELL * 2 + 2 + y) * w * 2 + cell % 16 * CELL * 2 + 2) * 4
+            sheet[at:at + 192] = pixels[y * 192:(y + 1) * 192]
+    folder.mkdir(parents=True)
+    lettering(folder, w * 2, h * 2, bytes(sheet), 2)
+
+
+def lettering(folder, w, h, rgba, scale=1):
     for size, factor in SIZES.items():
         for name, ink in INK.items():
             if size == "text" or name == "white":
-                textures.png(str(folder / f"letters_{size}_{name}.png"), *scaled(w, h, rgba, factor, ink))
-    edges = []
+                textures.png(str(folder / f"letters_{size}_{name}.png"), *scaled(w, h, rgba, factor / scale, ink))
+    edges, wide = [], CELL * scale
     for cell in range(96):
-        left, top = cell % 16 * CELL, cell // 16 * CELL
-        used = [x for x in range(CELL) if any(rgba[((top + y) * w + left + x) * 4 + 3] > 96 for y in range(CELL))]
-        edges.append(f"{used[0]} {used[-1] - used[0] + 1}" if used else "0 0")
+        left, top = cell % 16 * wide, cell // 16 * wide
+        used = [x for x in range(wide) if any(rgba[((top + y) * w + left + x) * 4 + 3] > 96 for y in range(wide))]
+        edges.append(f"{used[0] / scale:g} {(used[-1] - used[0] + 1) / scale:g}" if used else "0 0")
     (folder / "letters.txt").write_text("\n".join(edges), newline="\n")  # last, as the sign that all is there
 
 
 class Look:
-    def __init__(self, canvas, folder):
+    def __init__(self, canvas, folder, hd=False):
         self.canvas = canvas
         self.folder = Path(folder)
         self.glyphs = {}
         self.pictures = {}
         letters = self.folder / "letters.txt"
         self.disc = letters.exists()
-        self.edges = [tuple(map(int, line.split())) for line in letters.read_text().splitlines()] if self.disc else []
+        self.lettering = ""
+        if hd and self.disc and (self.folder / HD / "letters.txt").exists():
+            self.lettering, letters = f"{HD}/", self.folder / HD / "letters.txt"
+        self.edges = [tuple(map(float, line.split())) for line in letters.read_text().splitlines()] if self.disc else []
         self.plain = {size: tkinter.font.Font(root=canvas, family=PLAIN_FONT, size=points) for size, points in (("text", 14), ("title", 28))}
 
     def picture(self, name):
@@ -148,7 +177,7 @@ class Look:
         if key not in self.glyphs:
             cell, f = ord(char) - 32, SIZES[size]
             start, wide = self.edges[cell]
-            sheet = self.picture(f"letters_{size}_{ink}")
+            sheet = self.picture(f"{self.lettering}letters_{size}_{ink}")
             x, y = (cell % 16 * CELL + start) * f, cell // 16 * CELL * f
             image = tk.PhotoImage(master=self.canvas)
             self.canvas.tk.call(image, "copy", sheet, "-from", int(x), int(y), int(x + wide * f + 1), int(y + CELL * f), "-to", 0, 0)
