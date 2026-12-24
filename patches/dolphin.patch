@@ -126,10 +126,20 @@ index 0a952a0..0c8afea 100644
  
  fun getGitVersion(): String {
 diff --git a/Source/Android/app/src/main/AndroidManifest.xml b/Source/Android/app/src/main/AndroidManifest.xml
-index 3218ed3..e00f6b4 100644
+index 3218ed3..b43041a 100644
 --- a/Source/Android/app/src/main/AndroidManifest.xml
 +++ b/Source/Android/app/src/main/AndroidManifest.xml
-@@ -53,18 +53,23 @@
+@@ -29,6 +29,9 @@
+     <uses-permission android:name="com.android.providers.tv.permission.READ_EPG_DATA"/>
+     <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA"/>
+     <uses-permission android:name="android.permission.VIBRATE"/>
++    <uses-permission android:name="android.permission.WAKE_LOCK"/>
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+ 
+     <application
+@@ -53,18 +56,23 @@
              tools:targetApi="29" />
  
          <activity
@@ -158,6 +168,22 @@ index 3218ed3..e00f6b4 100644
          <activity
              android:name=".ui.main.TvMainActivity"
              android:exported="true"
+@@ -138,6 +146,15 @@
+             android:exported="false"
+             android:theme="@style/Theme.Dolphin.Main" />
+ 
++        <service
++            android:name=".recomp.BuildService"
++            android:exported="false"
++            android:foregroundServiceType="specialUse">
++            <property
++                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
++                android:value="Builds the game's code from the player's own disc"/>
++        </service>
++
+         <service
+             android:name=".services.SyncChannelJobService"
+             android:exported="false"
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/DolphinApplication.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/DolphinApplication.kt
 index 6b7596f..fa11aad 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/DolphinApplication.kt
@@ -464,14 +490,15 @@ index 1802357..1352650 100644
      GFX_SHADER_COMPILATION_MODE(
          Settings.FILE_GFX,
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/StringSetting.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/StringSetting.kt
-index 512a33d..eeb225d 100644
+index 512a33d..170a060 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/StringSetting.kt
 +++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/StringSetting.kt
-@@ -47,6 +47,7 @@ enum class StringSetting(
+@@ -47,6 +47,8 @@ enum class StringSetting(
          "GFXBackend",
          NativeLibrary.GetDefaultGraphicsBackendConfigName()
      ),
 +    SYMPHONIA_TEXTURES(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "SymphoniaTextures", ""),
++    SYMPHONIA_BUTTONS(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "SymphoniaButtons", ""),
      MAIN_DUMP_PATH(Settings.FILE_DOLPHIN, Settings.SECTION_INI_GENERAL, "DumpPath", ""),
      MAIN_LOAD_PATH(Settings.FILE_DOLPHIN, Settings.SECTION_INI_GENERAL, "LoadPath", ""),
      MAIN_RESOURCEPACK_PATH(
@@ -970,10 +997,10 @@ index cddac14..1cdea45 100644
  const Info<bool> MAIN_SKIP_NKIT_WARNING{{System::Main, "Interface", "SkipNKitWarning"}, false};
  const Info<bool> MAIN_CONFIRM_ON_STOP{{System::Main, "Interface", "ConfirmStop"}, true};
 diff --git a/Source/Core/Core/Config/StaticRecompSettings.cpp b/Source/Core/Core/Config/StaticRecompSettings.cpp
-index 653deac..aa9221e 100644
+index 653deac..bebf37f 100644
 --- a/Source/Core/Core/Config/StaticRecompSettings.cpp
 +++ b/Source/Core/Core/Config/StaticRecompSettings.cpp
-@@ -8,4 +8,13 @@ const Info<bool> MAIN_STATICRECOMP_MODULE{{System::Main, "Core", "StaticRecompMo
+@@ -8,4 +8,14 @@ const Info<bool> MAIN_STATICRECOMP_MODULE{{System::Main, "Core", "StaticRecompMo
  const Info<u32> MAIN_STATICRECOMP_IDLE_PC{{System::Main, "Core", "StaticRecompIdlePC"}, 0};
  const Info<std::string> MAIN_STATICRECOMP_FALLBACK_RANGES{
      {System::Main, "Core", "StaticRecompFallbackRanges"}, ""};
@@ -982,16 +1009,17 @@ index 653deac..aa9221e 100644
 +const Info<bool> SYMPHONIA_FRAME_DOUBLING{{System::Main, "Core", "SymphoniaFrameDoubling"},
 +                                          false};
 +const Info<std::string> SYMPHONIA_TEXTURES{{System::Main, "Core", "SymphoniaTextures"}, ""};
++const Info<std::string> SYMPHONIA_BUTTONS{{System::Main, "Core", "SymphoniaButtons"}, ""};
 +const Info<bool> SYMPHONIA_BLUR{{System::Main, "Core", "SymphoniaBlur"}, true};
 +const Info<bool> SYMPHONIA_SKIP_INTRO{{System::Main, "Core", "SymphoniaSkipIntro"}, true};
 +const Info<int> SYMPHONIA_CHEATS{{System::Main, "Core", "SymphoniaCheats"}, 0};
 +const Info<int> SYMPHONIA_BONUSES{{System::Main, "Core", "SymphoniaBonuses"}, -1};
  }  // namespace Config
 diff --git a/Source/Core/Core/Config/StaticRecompSettings.h b/Source/Core/Core/Config/StaticRecompSettings.h
-index fbfccca..20d8e27 100644
+index fbfccca..a0bf89b 100644
 --- a/Source/Core/Core/Config/StaticRecompSettings.h
 +++ b/Source/Core/Core/Config/StaticRecompSettings.h
-@@ -8,4 +8,14 @@ namespace Config
+@@ -8,4 +8,18 @@ namespace Config
  extern const Info<bool> MAIN_STATICRECOMP_MODULE;
  extern const Info<u32> MAIN_STATICRECOMP_IDLE_PC;
  extern const Info<std::string> MAIN_STATICRECOMP_FALLBACK_RANGES;
@@ -1000,6 +1028,10 @@ index fbfccca..20d8e27 100644
 +extern const Info<bool> SYMPHONIA_FRAME_DOUBLING;
 +// Android: the folder of the chosen texture pack, as a content:// address
 +extern const Info<std::string> SYMPHONIA_TEXTURES;
++// The buttons to show in the game's prompts: the kind of gamepad (playstation, xbox or nintendo), then what is used for
++// A, B, X, Y, Z, L, R, Start, the stick, the C-stick and the D-pad, with spaces between them. Empty for the original ones.
++// Example: "playstation S E W N R1 L2 R2 START LS RS DPAD". Anything else keeps the original picture.
++extern const Info<std::string> SYMPHONIA_BUTTONS;
 +extern const Info<bool> SYMPHONIA_BLUR;
 +extern const Info<bool> SYMPHONIA_SKIP_INTRO;
 +extern const Info<int> SYMPHONIA_CHEATS;
@@ -1368,7 +1400,7 @@ index d91ec2d..8f9f018 100644
              m_guest.pc = TranslateRelAddress(m_guest.pc);
            ++m_native_dispatches;
 diff --git a/Source/Core/DolphinNoGUI/PlatformWin32.cpp b/Source/Core/DolphinNoGUI/PlatformWin32.cpp
-index 3402fda..e85a6ce 100644
+index 3402fda..7b8141a 100644
 --- a/Source/Core/DolphinNoGUI/PlatformWin32.cpp
 +++ b/Source/Core/DolphinNoGUI/PlatformWin32.cpp
 @@ -90,7 +90,11 @@ private:
@@ -1441,7 +1473,26 @@ index 3402fda..e85a6ce 100644
    case WM_KEYDOWN:
      // Bit 30 of lParam is the previous key state: ignore auto-repeat, or holding
      // F1 down would write a state every few milliseconds.
-@@ -403,7 +420,8 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
+@@ -381,14 +398,12 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
+       platform->ToggleFullscreen();
+       return 0;
+     }
+-    else if (wParam == VK_ESCAPE && platform->m_fullscreen)
+-    {
+-      platform->ToggleFullscreen();
+-      return 0;
+-    }
+     else if (wParam == VK_ESCAPE)
+     {
+-      platform->RequestShutdown();
++      // Never ends the game, because that would lose what isn't saved. Closing the window does.
++      if (platform->m_fullscreen)
++        platform->ToggleFullscreen();
++      return 0;
+     }
+     break;
+ 
+@@ -403,7 +418,8 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
    case WM_KILLFOCUS:
      // Never leave emulation running fast because Space was released while
      // another window had focus and the key-up went elsewhere.
@@ -1594,15 +1645,18 @@ index 180bc86..389c3a1 100644
          // bpmem.zcontrol.pixel_format to PixelFormat::Z24 is when the game wants to copy from
          // ZBuffer (Zbuffer uses 24-bit Format)
 diff --git a/Source/Core/VideoCommon/CMakeLists.txt b/Source/Core/VideoCommon/CMakeLists.txt
-index 69a0968..94e7e1e 100644
+index 69a0968..90f5a8b 100644
 --- a/Source/Core/VideoCommon/CMakeLists.txt
 +++ b/Source/Core/VideoCommon/CMakeLists.txt
-@@ -174,6 +174,8 @@ add_library(videocommon
+@@ -174,6 +174,11 @@ add_library(videocommon
    Spirv.h
    Statistics.cpp
    Statistics.h
 +  SymphoniaWide.cpp
 +  SymphoniaWide.h
++  SymphoniaButtonArt.h
++  SymphoniaButtons.cpp
++  SymphoniaButtons.h
    TextureCacheBase.cpp
    TextureCacheBase.h
    TextureConfig.cpp
@@ -1781,10 +1835,18 @@ index 538360a..45f22ba 100644
  {
  public:
 diff --git a/Source/Core/VideoCommon/TextureCacheBase.cpp b/Source/Core/VideoCommon/TextureCacheBase.cpp
-index c5d6096..7c5a1d1 100644
+index c5d6096..6b62794 100644
 --- a/Source/Core/VideoCommon/TextureCacheBase.cpp
 +++ b/Source/Core/VideoCommon/TextureCacheBase.cpp
-@@ -779,6 +779,9 @@ void TextureCacheBase::OnFrameEnd()
+@@ -50,6 +50,7 @@
+ #include "VideoCommon/Resources/CustomResourceManager.h"
+ #include "VideoCommon/ShaderCache.h"
+ #include "VideoCommon/Statistics.h"
++#include "VideoCommon/SymphoniaButtons.h"
+ #include "VideoCommon/TMEM.h"
+ #include "VideoCommon/TextureConversionShader.h"
+ #include "VideoCommon/TextureConverterShaderGen.h"
+@@ -779,6 +780,9 @@ void TextureCacheBase::OnFrameEnd()
    FlushEFBCopies();
  
    Cleanup(g_presenter->FrameCount());
@@ -1794,6 +1856,21 @@ index c5d6096..7c5a1d1 100644
  }
  
  void TCacheEntry::DoState(PointerWrap& p)
+@@ -1582,6 +1586,14 @@ RcTcacheEntry TextureCacheBase::GetTexture(const int textureCacheSafetyColorSamp
+       skip_texture_dump = true;
+     }
+   }
++  if (auto buttons = SymphoniaButtons::Replace(texture_info, custom_texture_data.get());
++      buttons.data)
++  {
++    custom_texture_data = std::move(buttons.data);
++    skip_texture_dump = true;
++    if (buttons.is_whole_picture)
++      hires_texture = nullptr;
++  }
+ 
+   std::string texture_name = "";
+ 
 diff --git a/Source/Core/VideoCommon/VertexLoaderManager.cpp b/Source/Core/VideoCommon/VertexLoaderManager.cpp
 index e3d3b9f..5690ba3 100644
 --- a/Source/Core/VideoCommon/VertexLoaderManager.cpp

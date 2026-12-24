@@ -71,6 +71,7 @@ class DeviceBuild private constructor(private val context: Context) {
         if (state.value.running || !needed) return
         stopped = false
         state.value = BuildProgress(running = true, step = "Starting")
+        BuildService.start(context)
         thread(name = "DeviceBuild") {
             state.value = try {
                 build(disc)
@@ -81,6 +82,7 @@ class DeviceBuild private constructor(private val context: Context) {
                 else BuildProgress(problem = e.message ?: e.javaClass.simpleName, fraction = state.value.fraction)
                     .also { android.util.Log.e("DeviceBuild", "failed", e) }
             }
+            BuildService.stop(context)
         }
     }
 

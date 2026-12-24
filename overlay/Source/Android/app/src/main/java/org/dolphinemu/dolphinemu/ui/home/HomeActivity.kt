@@ -9,7 +9,6 @@ import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.OnBackPressedCallback
@@ -158,7 +157,7 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
         // On a handheld with built-in controls, don't cover the game with touch buttons.
         val preferences = PreferenceManager.getDefaultSharedPreferences(this)
         if (!preferences.getBoolean(KEY_SET_UP, false)) {
-            if (findGamepad() != null) {
+            if (Symbols.gamepad() != null) {
                 BooleanSetting.MAIN_SHOW_INPUT_OVERLAY.setBoolean(NativeConfig.LAYER_BASE, false)
                 NativeConfig.save(NativeConfig.LAYER_BASE)
             }
@@ -196,7 +195,10 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
                 resolution = IntSetting.GFX_EFB_SCALE.int,
                 widescreen = BooleanSetting.SYMPHONIA_WIDESCREEN.boolean,
                 textures = textures.copy(on = BooleanSetting.GFX_HIRES_TEXTURES.boolean),
-                gamepad = findGamepad(),
+                gamepad = Symbols.gamepad()?.name,
+                symbols = Symbols.chosen(this),
+                symbolsShown = Symbols.shown(this),
+                gameButtons = Symbols.inGame(this),
                 mapping = readMapping(),
                 touchButtons = BooleanSetting.MAIN_SHOW_INPUT_OVERLAY.boolean,
                 showSpeed = BooleanSetting.GFX_SHOW_SPEED.boolean,
@@ -213,11 +215,6 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
 
     private fun findDisc(number: Int): GameFile? =
         games().firstOrNull { it.getGameId() == GAME_ID && it.getDiscNumber() == number }
-
-    private fun findGamepad(): String? = InputDevice.getDeviceIds().asSequence()
-        .mapNotNull(InputDevice::getDevice)
-        .firstOrNull { !it.isVirtual && it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD }
-        ?.name
 
     private fun readMapping(): Map<PadControl, String> {
         val pad = EmulatedController.getGcPad(0)
@@ -254,7 +251,14 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
 
     override fun play() {
         val discs = listOfNotNull(findDisc(0), findDisc(1)).map { it.getPath() }
-        if (discs.isNotEmpty()) EmulationActivity.launch(this, discs.toTypedArray(), false)
+        if (discs.isEmpty()) return
+        // While the game is only paused, its pictures are loaded already.
+        if (!NativeLibrary.IsRunning()) {
+            val shown = if (Symbols.inGame(this)) Symbols.shown(this).forGame(readMapping()) else ""
+            StringSetting.SYMPHONIA_BUTTONS.setString(NativeConfig.LAYER_BASE, shown)
+            NativeConfig.save(NativeConfig.LAYER_BASE)
+        }
+        EmulationActivity.launch(this, discs.toTypedArray(), false)
     }
 
     override fun setResolution(scale: Int) =
@@ -370,6 +374,16 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
 
     override fun goBack() = onBackPressedDispatcher.onBackPressed()
 
+    override fun setSymbols(symbols: Symbols) {
+        Symbols.choose(this, symbols)
+        refresh()
+    }
+
+    override fun setGameButtons(on: Boolean) {
+        Symbols.setInGame(this, on)
+        refresh()
+    }
+
     override fun resetButtons() {
         MaterialAlertDialogBuilder(this)
             .setTitle("Reset buttons?")
@@ -424,6 +438,10 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
             )
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Restore") { _, _ ->
+                if (NativeLibrary.IsRunning()) {
+                    say("Exit the game first, then restore.")
+                    return@setPositiveButton
+                }
                 val card = cardFolder
                 lifecycleScope.launch {
                     val problem = withContext(Dispatchers.IO) { runCatching { backup.restore(card) }.exceptionOrNull() }

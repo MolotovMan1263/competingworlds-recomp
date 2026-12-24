@@ -292,7 +292,7 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
 
     private fun menuHint(tag: Any?) = when (tag) {
             "bonuses" -> "Grade Shop bonuses, without finishing the game first."
-            "fast" -> if (FastForward.usesL1) "3x speed. In the game, hold L1, or tap it to switch." else "3x speed."
+            "fast" -> if (FastForward.usesL1) "3x speed. In the game, hold ${Symbols.shown(context).word("L1")}, or tap it to switch." else "3x speed."
             "cheats" -> "HP, TP, saving anywhere, affection and more."
             "display" -> "Resolution, widescreen, 60 fps and blur."
             "blur" -> "The game's soft focus on the scenery. Off is sharper."

@@ -215,10 +215,125 @@ index 2396f01..138f0d9 100644
  };
  
 diff --git a/tools/moderngekko_run.cpp b/tools/moderngekko_run.cpp
-index 722bd6d..cff10ca 100644
+index 722bd6d..a08e01f 100644
 --- a/tools/moderngekko_run.cpp
 +++ b/tools/moderngekko_run.cpp
-@@ -161,7 +161,14 @@ int RunMain(int argc, char **argv) {
+@@ -7,6 +7,9 @@
+ 
+ #include "Common/StringUtil.h"
+ 
++#include <SDL3/SDL.h>
++
++#include <algorithm>
+ #include <charconv>
+ #include <chrono>
+ #include <csignal>
+@@ -128,6 +131,95 @@ std::filesystem::path ExecutableDirectory(const char *argv0) {
+ }
+ } // namespace
+ 
++// For the launcher: says which gamepad is used and what is held on it, one line for each change, until
++// the launcher closes our input. Leaves Xbox controllers out, which the launcher reads by itself.
++int ReportGamepads() {
++  SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
++  SDL_SetHint(SDL_HINT_XINPUT_ENABLED, "0");
++  SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
++  SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "0");
++  if (!SDL_Init(SDL_INIT_GAMEPAD))
++    return 1;
++  std::thread([] {
++    while (std::cin.get() != std::char_traits<char>::eof()) {
++    }
++    std::_Exit(0);
++  }).detach();
++
++  // The names that the runtime's input settings use
++  static constexpr const char *buttons[] = {
++      "Button A", "Button B", "Button X",   "Button Y",   "Back",  "Guide", "Start", "Thumb L",
++      "Thumb R",  "Shoulder L", "Shoulder R", "Pad N", "Pad S", "Pad W", "Pad E"};
++  static constexpr const char *sticks[] = {"Left X", "Left Y", "Right X", "Right Y"};
++  std::vector<SDL_Gamepad *> open;
++  std::string shown = "-";
++  while (true) {
++    bool changed = shown == "-";
++    for (SDL_Event event; SDL_PollEvent(&event);)
++      changed |= event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED;
++    if (changed) {
++      for (SDL_Gamepad *pad : open)
++        SDL_CloseGamepad(pad);
++      open.clear();
++      int count = 0;
++      SDL_JoystickID *const ids = SDL_GetGamepads(&count);
++      for (int i = 0; i < count; ++i) {
++        if (SDL_Gamepad *const pad = SDL_OpenGamepad(ids[i]))
++          open.push_back(pad);
++      }
++      SDL_free(ids);
++    }
++
++    std::string text;
++    std::vector<std::string> names;
++    for (SDL_Gamepad *pad : open) {
++      const char *const name = SDL_GetGamepadName(pad);
++      const std::string device = name ? name : "Unknown";
++      const auto same = std::count(names.begin(), names.end(), device);
++      names.push_back(device);
++      const char *kind = "other";
++      switch (SDL_GetGamepadType(pad)) {
++      case SDL_GAMEPAD_TYPE_XBOX360:
++      case SDL_GAMEPAD_TYPE_XBOXONE:
++        continue;
++      case SDL_GAMEPAD_TYPE_PS3:
++      case SDL_GAMEPAD_TYPE_PS4:
++      case SDL_GAMEPAD_TYPE_PS5:
++        kind = "playstation";
++        break;
++      case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
++      case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
++      case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
++      case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
++        kind = "nintendo";
++        break;
++      default:
++        break;
++      }
++      text += "\tSDL/" + std::to_string(same) + "/" + device + "|" + kind + "|";
++      for (int i = 0; i < static_cast<int>(std::size(buttons)); ++i) {
++        if (SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(i)))
++          text += std::string(buttons[i]) + ",";
++      }
++      for (int i = 0; i < 4; ++i) {
++        // Up is positive in the runtime, but negative in SDL.
++        const int value = SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(i)) * (i % 2 ? -1 : 1);
++        if (std::abs(value) > 20000)
++          text += std::string(sticks[i]) + (value > 0 ? "+," : "-,");
++      }
++      if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 15000)
++        text += "Trigger L,";
++      if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 15000)
++        text += "Trigger R,";
++    }
++    if (text != shown) {
++      std::cout << "pads" << text << std::endl;
++      shown = text;
++    }
++    SDL_Delay(12);
++  }
++}
++
+ int RunMain(int argc, char **argv) {
+ #if defined(_WIN32)
+   if (!std::getenv("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD"))
+@@ -135,6 +227,8 @@ int RunMain(int argc, char **argv) {
+ #else
+   setenv("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "1", 0);
+ #endif
++  if (argc == 2 && std::string_view(argv[1]) == "--gamepads")
++    return ReportGamepads();
+   moderngekko::RuntimeConfig config;
+   config.user_directory = DefaultUserDirectory();
+   const std::filesystem::path executable_directory =
+@@ -161,7 +255,14 @@ int RunMain(int argc, char **argv) {
      };
      if (arg == "--game")
        config.game_root = value("--game");
@@ -234,7 +349,7 @@ index 722bd6d..cff10ca 100644
        module_path = value("--module");
      else if (arg == "--user-dir")
        config.user_directory = value("--user-dir");
-@@ -286,7 +293,13 @@ int RunMain(int argc, char **argv) {
+@@ -286,7 +387,13 @@ int RunMain(int argc, char **argv) {
    if (dol_changed)
      std::cout << "Applied native DOL patches\n";
  #endif

@@ -268,9 +268,12 @@ class ControllerView(context: Context, private val onPick: (PadControl) -> Unit)
 
 /** A control's picture and the input that triggers it. */
 @SuppressLint("ViewConstructor")
-class PadRowView(context: Context, private val control: PadControl, private val input: String) : View(context) {
+class PadRowView(
+    context: Context, private val control: PadControl, private val input: String, private val kind: Symbols
+) : View(context) {
     private val art = GameArt.get(context)
     private val painter = ControlPainter(art)
+    private val symbols = SymbolPainter(context)
 
     init {
         contentDescription = "${control.title}, $input"
@@ -282,6 +285,7 @@ class PadRowView(context: Context, private val control: PadControl, private val 
         val x = 58 * u
         val size = 23 * u
         val room = width - x - 6 * u
+        if (symbols.draw(canvas, input, kind, x, height / 2f, 29 * u, room)) return
         val stretch = minOf(GameArt.STRETCH, GameArt.STRETCH * room / art.measure(input, size).coerceAtLeast(1f))
         art.text(canvas, input, x, (height - size) / 2, size, if (input == "Not set") HomeColors.LOW else HomeColors.WHITE, stretch)
     }

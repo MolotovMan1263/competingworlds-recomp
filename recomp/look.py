@@ -8,7 +8,7 @@ import tkinter as tk
 import tkinter.font
 from pathlib import Path
 
-from . import assets, hdpack, textures
+from . import assets, glyphs, hdpack, textures
 
 WIDTH, HEIGHT = 1280, 720
 INK = {"white": (240, 236, 224), "gold": (240, 176, 100), "teal": (110, 226, 206), "grey": (130, 134, 160), "red": (240, 120, 110)}
@@ -165,7 +165,7 @@ class Look:
         if hd and self.disc and (self.folder / HD / "letters.txt").exists():
             self.lettering, letters = f"{HD}/", self.folder / HD / "letters.txt"
         self.edges = [tuple(map(float, line.split())) for line in letters.read_text().splitlines()] if self.disc else []
-        self.plain = {size: tkinter.font.Font(root=canvas, family=PLAIN_FONT, size=points) for size, points in (("text", 14), ("title", 28))}
+        self.plain = {size: tkinter.font.Font(root=canvas, family=PLAIN_FONT, size=points) for size, points in (("text", 14), ("title", 28), ("button", 10))}
 
     def picture(self, name):
         if name not in self.pictures:
@@ -210,6 +210,18 @@ class Look:
             elif char != " ":
                 self.canvas.create_text(at, y, text=char, fill=color(INK[ink]), anchor="w", font=(PLAIN_FONT, 14))
             at += self.width(char, size)
+
+    def button(self, x, y, name, kind):
+        """A gamepad button, by the runtime's name for it. Returns where it ends."""
+        key = f"button {kind} {name}"
+        if key not in self.pictures:
+            png, wide, text, ink = glyphs.draw(name, kind, self.plain["button"].measure)
+            self.pictures[key] = tk.PhotoImage(master=self.canvas, data=png), wide, text, ink
+        image, wide, text, ink = self.pictures[key]
+        self.canvas.create_image(x, y, image=image, anchor="w")
+        if text:
+            self.canvas.create_text(x + wide / 2, y, text=text, fill=ink, font=self.plain["button"])
+        return x + wide
 
     def shortened(self, text, room, size="text"):
         """Leaves out the middle of text that is too long, so that both ends of a file name stay."""

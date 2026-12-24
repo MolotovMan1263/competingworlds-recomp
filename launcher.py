@@ -4,7 +4,6 @@
     python launcher.py            (or double-click "Competing Worlds.cmd")
 """
 import argparse
-import json
 import os
 import re
 import subprocess
@@ -19,7 +18,7 @@ from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from recomp import KIT, VERSION, default_work, hdpack, look, settings  # noqa: E402
+from recomp import KIT, VERSION, default_work, glyphs, hdpack, look, read_state, saves, settings, write_state  # noqa: E402
 from recomp.disc import Disc, DiscError  # noqa: E402
 from recomp.gamepad import Gamepad  # noqa: E402
 
@@ -39,10 +38,6 @@ KEYS = {"Up": "UP", "Down": "DOWN", "Left": "LEFT", "Right": "RIGHT", "Return": 
         "Insert": "INSERT", "Delete": "DELETE", "Home": "HOME", "End": "END", "Prior": "PRIOR", "Next": "NEXT"}
 PAD_COMMANDS = {"Button A": "act", "Button B": "back", "Pad N": "up", "Pad S": "down", "Pad W": "left", "Pad E": "right",
                 "Left Y+": "up", "Left Y-": "down", "Left X-": "left", "Left X+": "right"}
-PAD_NAMES = {"Pad N": "Pad up", "Pad S": "Pad down", "Pad W": "Pad left", "Pad E": "Pad right",
-             "Left Y+": "LS up", "Left Y-": "LS down", "Left X-": "LS left", "Left X+": "LS right",
-             "Right Y+": "RS up", "Right Y-": "RS down", "Right X-": "RS left", "Right X+": "RS right",
-             "Shoulder L": "LB", "Shoulder R": "RB", "Trigger L": "LT", "Trigger R": "RT", "Thumb L": "LS click", "Thumb R": "RS click"}
 KEY_COMMANDS = {"Return": "act", "space": "act", "Escape": "back", "BackSpace": "back"}
 PREFETCH_GB = 15  # a PC with 16 GB reports a bit less
 WAIT = 5000  # milliseconds to press something for a new button
@@ -55,7 +50,7 @@ class Row:
     act: Callable | None = None
     hint: str = ""
     ink: str = "teal"
-    middle: str = ""
+    pad: str = ""  # a gamepad button to show in the middle
 
 
 class Work:
@@ -100,8 +95,11 @@ class Launcher:
         self.page, self.at, self.message = "home", 0, ""
         self.build = self.game = None
         self.step, self.share, self.span, self.shown = "", 0.0, (0.0, 0.0), None
+        self.slot, self.gone = 1, False  # the save slot that is open; whether a missing disc 2 was pointed out
+        self.timer = None
         self.waiting = None  # the controls row that waits for a new button
-        self.pad, self.held = Gamepad(), set()
+        self.pad, self.held, self.pad_shown = Gamepad(), set(), None
+        self.pad.start(self.runtime)
         self.pack, self.looking = None, False  # number of textures in the chosen pack, once counted
         self.later = []  # results from other threads, handled in tick()
         self.closed = False
@@ -125,7 +123,11 @@ class Launcher:
     # What is there
 
     def state(self):
-        return json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
+        return read_state(self.state_file)
+
+    @property
+    def runtime(self):
+        return (KIT / "runtime" if KIT else self.work / "pc") / "moderngekko-run.exe"
 
     @property
     def built(self):
@@ -162,7 +164,7 @@ class Launcher:
                     Row("Controls", act=lambda: self.go("controls"), hint="Gamepad and keyboard buttons."),
                     Row("Bonuses", act=lambda: self.go("bonuses"), hint="Grade Shop bonuses from the start."),
                     Row("Cheats", act=lambda: self.go("cheats"), hint="All off unless you turn them on."),
-                    Row("Saves", act=self.open_saves, hint="Opens the folder with your saves."),
+                    Row("Saves", act=lambda: self.go("saves"), hint="Import, export, and older versions."),
                     Row("Quit", act=self.close)]
 
     def page_discs(self):
@@ -199,6 +201,8 @@ class Launcher:
             switch("60 fps overworld", "SymphoniaWorld60fps", False, "The original draws the overworld at 30."),
             switch("Background blur", "SymphoniaBlur", True, "The original blurs distant scenery in towns and dungeons."),
             switch("Skip the intro", "SymphoniaSkipIntro", True, "Goes straight to the title screen."),
+            Row("In-game buttons", "Same as Symbols" if self.state().get("game_buttons") else "Original", self.switch_buttons,
+                "The buttons in the game's own prompts. Symbols is on the Controls page."),
             Row("HD textures", "On" if s.graphics_switch("HiresTextures") else "Off", self.open_textures,
                 "Use a texture pack that you downloaded.")]
 
@@ -233,9 +237,45 @@ class Launcher:
                 rows.append(Row(label, "Press...", lambda: None, "Press the new gamepad button or key. Esc keeps the old one.", "gold"))
             else:
                 rows.append(Row(label, key.replace("RETURN", "Enter").capitalize(), lambda i=i: self.wait_for(i), "Select, then press a gamepad button or a key. "
-                                "Each control can have one of each.", middle=PAD_NAMES.get(pad, pad.replace("Button ", ""))))
+                                "Each control can have one of each.", pad=pad))
+        chosen = self.state().get("symbols")
+        rows.append(Row("Symbols", glyphs.KINDS.get(chosen, "Automatic"), self.next_symbols,
+                        "Whose button symbols to show. For the game itself too, see Display."))
         rows.append(Row("Reset all", act=self.settings.reset_controls, hint="Goes back to the original buttons."))
         return "Controls", rows
+
+    @property
+    def symbols(self):
+        chosen = self.state().get("symbols")
+        return chosen if chosen in glyphs.KINDS else self.pad.kind
+
+    def switch_buttons(self):
+        write_state(self.state_file, {**self.state(), "game_buttons": not self.state().get("game_buttons")})
+
+    def next_symbols(self):
+        kinds = [None, *glyphs.KINDS]
+        chosen = self.state().get("symbols")
+        place = kinds.index(chosen) if chosen in kinds else 0
+        write_state(self.state_file, {**self.state(), "symbols": kinds[(place + 1) % len(kinds)]})
+
+    def page_saves(self):
+        found = saves.slots(self.work / "user")
+        rows = []
+        for n in range(1, min(max(6, *found) if found else 6, 10) + 1):
+            rows.append(Row(f"Slot {n}", str(found[n]) if n in found else "Empty", lambda n=n: self.open_slot(n),
+                            "Import, export, or go back to an older version." if n in found else "Import a save into this slot.",
+                            "teal" if n in found else "grey"))
+        return "Saves", [*rows, Row("Open the folder", act=self.open_saves, hint="Your saves are .gci files, the format Dolphin uses.")]
+
+    def page_slot(self):
+        user = self.work / "user"
+        now = saves.slots(user).get(self.slot)
+        rows = [Row("Import", act=self.import_save, hint="Choose a .gci file." + (" The save that is here now is kept below." if now else "")),
+                Row("Export", act=self.export_save if now else None, hint="Saves a copy as a .gci file, for Dolphin on any device.")]
+        for old in saves.backups(user, self.slot)[:8]:
+            rows.append(Row(f"{old.replaced:%b} {old.replaced.day}, {old.replaced:%H:%M}", str(old), lambda old=old: self.restore(old),
+                            "Go back to this version, replaced at that time. The current save is kept too."))
+        return f"Slot {self.slot}: {now or 'Empty'}", rows
 
     def page_bonuses(self):
         s = self.settings
@@ -278,7 +318,7 @@ class Launcher:
     # Doing things
 
     def go(self, page):
-        self.page, self.at, self.message, self.waiting = page, 0, "", None
+        self.page, self.at, self.message, self.waiting, self.gone = page, 0, "", None, False
         self.draw()
 
     def back(self):
@@ -286,14 +326,14 @@ class Launcher:
             self.waiting = None
             self.draw()
         elif self.page != "home":
-            self.go("display" if self.page == "textures" else "home")
+            self.go({"textures": "display", "slot": "saves"}.get(self.page, "home"))
 
     def act(self):
         row = self.rows()[1][self.at]
         if not row.act:
             return
         self.message = ""
-        if self.game and self.page in ("display", "textures", "controls", "bonuses", "cheats"):
+        if self.game and self.page in ("display", "textures", "controls", "bonuses", "cheats", "slot"):
             self.message = "Close the game first. It would overwrite your changes."
         else:
             row.act()
@@ -321,7 +361,7 @@ class Launcher:
             return
         self.discs[number] = str(Path(path).resolve())
         self.work.mkdir(parents=True, exist_ok=True)
-        self.state_file.write_text(json.dumps({**self.state(), f"disc{number}": self.discs[number]}, indent=1))
+        write_state(self.state_file, {**self.state(), f"disc{number}": self.discs[number]})
 
     def open_textures(self):
         self.go("textures")
@@ -384,6 +424,8 @@ class Launcher:
             if self.discs[n]:
                 command += [f"--disc{n}", self.discs[n]]
         self.step, self.share, self.span = "Starting", 0.0, (0.0, 0.0)
+        if not KIT:
+            self.pad.stop()  # the runtime can't be replaced while it runs
         self.build = Work(command, self.work / "launcher-build.log", self.build_line, self.build_end)
 
     def build_line(self, line):
@@ -401,6 +443,7 @@ class Launcher:
 
         def finish():
             self.build = None
+            self.pad.start(self.runtime)
             if build.stopped:
                 self.message = "Stopped. Finished parts are kept."
             elif code:
@@ -437,6 +480,16 @@ class Launcher:
         if self.build:
             self.message = "Wait until the build is done, or stop it."
             return
+        if self.discs[2] and not Path(self.discs[2]).exists() and not self.gone:
+            self.gone = True
+            self.message = "The file of disc 2 is gone. Choose it under Discs, or press Play again."
+            return
+        self.gone, self.message = False, ""
+        self.settings.use_pad(self.pad.device)
+        shown = glyphs.for_game(self.symbols, lambda inputs: self.settings.control(inputs)[0]) if self.state().get("game_buttons") else ""
+        if shown or self.settings.core.get("Core", "SymphoniaButtons"):
+            self.settings.core.set("Core", "SymphoniaButtons", shown)
+        self.pad.stop()  # the game reads the gamepad now
         command = [PYTHON, str(HERE / "build.py"), "play", "--work", str(self.work), *self.args.play]
         self.game = Work(command, self.work / "launcher-play.log", lambda line: None, self.game_end)
         if not self.discs[2]:
@@ -445,6 +498,7 @@ class Launcher:
     def game_end(self, game, code):
         def finish():
             self.game = None
+            self.pad.start(self.runtime)
             self.settings.load()  # the game writes its settings when it closes
             self.message = f"The game ended with a problem. Details: {self.work / 'launcher-play.log'}" if code else ""
         self.later.append(finish)
@@ -457,13 +511,47 @@ class Launcher:
         else:
             subprocess.Popen(["xdg-open", folder])
 
+    def open_slot(self, slot):
+        self.slot = slot
+        self.go("slot")
+
+    def attempt(self, what, done):
+        """Does something with saves, and says how it went."""
+        try:
+            what()
+            self.message = done
+        except saves.SaveError as problem:
+            self.message = str(problem)
+        except OSError as problem:
+            self.message = f"That didn't work: {problem.strerror or problem}."
+
+    def import_save(self):
+        path = filedialog.askopenfilename(parent=self.root, title=f"Choose a save for slot {self.slot}",
+                                          filetypes=[("GameCube save", "*.gci"), ("All files", "*")])
+        if path:
+            self.attempt(lambda: saves.put(self.work / "user", self.slot, saves.load(path)), f"Imported into slot {self.slot}.")
+
+    def export_save(self):
+        now = saves.slots(self.work / "user")[self.slot]
+        path = filedialog.asksaveasfilename(parent=self.root, title="Save a copy", initialfile=now.path.name, defaultextension=".gci",
+                                            filetypes=[("GameCube save", "*.gci")])
+        if path:
+            self.attempt(lambda: Path(path).write_bytes(now.path.read_bytes()), "Exported.")
+
+    def restore(self, old):
+        self.attempt(lambda: saves.put(self.work / "user", self.slot, old.path.read_bytes()), f"Slot {self.slot} is back at {old}.")
+        self.at = 0
+
     def wait_for(self, index):
+        if self.timer:
+            self.root.after_cancel(self.timer)
         self.waiting, self.held = index, self.pad.pressed()
 
         def give_up():
+            self.timer = None
             if self.waiting == index:
                 self.back()
-        self.root.after(WAIT, give_up)
+        self.timer = self.root.after(WAIT, give_up)
 
     def assign(self, **what):
         self.settings.set_control(settings.CONTROLS[self.waiting][1], **what)
@@ -473,6 +561,7 @@ class Launcher:
     def close(self):
         if self.build:
             self.build.stop()
+        self.pad.stop()
         self.closed = True
         self.root.destroy()
 
@@ -517,8 +606,9 @@ class Launcher:
         if self.closed:
             return
         progress = (self.step, round(self.share, 2)) if self.build else None
-        if jobs or progress != self.shown:
-            self.shown = progress
+        pad = self.pad.device, self.pad.kind
+        if jobs or progress != self.shown or pad != self.pad_shown:
+            self.shown, self.pad_shown = progress, pad
             self.draw()
         self.root.after(33, self.tick)
 
@@ -559,9 +649,12 @@ class Launcher:
         else:
             self.look.sky()
             self.look.text(50, 50, title, size="title")
+            if self.page == "controls" and self.pad.device:
+                self.look.text(1240, 50, self.look.shortened(self.pad.name, 700), "gold", right=True)
             left, top, right, bottom = 40, 96, 1240, 604
         self.look.window(left, top, right, bottom)
         wide = (right - left) / self.columns
+        symbols = self.symbols
         self.spots = []
         for i, row in enumerate(rows):
             x, y = left + 46 + i // per_column * wide, top + 32 + i % per_column * 44
@@ -569,12 +662,11 @@ class Launcher:
             if i == self.at:
                 self.look.cursor(x, y, wide * 0.4)
             self.look.text(x, y, row.label, "white" if row.act else "grey")
-            if row.middle:
-                self.look.text(x + wide * 0.44, y, row.middle, "gold")
+            ends = self.look.button(x + wide * 0.44, y, row.pad, symbols) if row.pad else 0
             if row.value:
-                end = wide - (62 if row.middle else 80)
-                start = wide * 0.44 + self.look.width(row.middle) if row.middle else self.look.width(row.label)
-                room = end - start - (12 if row.middle else 30)
+                end = wide - (62 if row.pad else 80)
+                start = ends - x if row.pad else self.look.width(row.label)
+                room = end - start - (12 if row.pad else 30)
                 self.look.text(x + end, y, self.look.shortened(row.value, room), row.ink, right=True)
         hint, ink = (self.message, "gold") if self.message else (rows[self.at].hint, "teal" if home else "white")
         if home:

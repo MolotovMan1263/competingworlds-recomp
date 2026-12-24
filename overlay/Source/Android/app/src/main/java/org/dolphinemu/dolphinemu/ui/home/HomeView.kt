@@ -33,6 +33,8 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         fun findPack() = Unit
         fun changeButton(control: PadControl)
         fun resetButtons()
+        fun setSymbols(symbols: Symbols) = Unit
+        fun setGameButtons(on: Boolean) = Unit
         fun setTouchButtons(shown: Boolean)
         fun chooseDiscFolder()
         fun rescanDiscs()
@@ -157,7 +159,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
             HomeSection.RESOLUTION -> "Make the picture sharper."
             HomeSection.CONTROLS -> "See and change the buttons."
             HomeSection.DISCS -> "Choose where your discs are."
-            HomeSection.ADVANCED -> "Speed display, intro and save backups."
+            HomeSection.ADVANCED -> "Speed display, in-game buttons and save backups."
             else -> "Start the game."
         }
     }
@@ -345,7 +347,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         fun side(controls: List<PadControl>) = window().apply {
             setPadding(px(14), px(10), px(10), px(10))
             for (control in controls) {
-                val row = PadRowView(context, control, state.mapping[control] ?: "")
+                val row = PadRowView(context, control, state.mapping[control] ?: "", state.symbolsShown)
                 action(row, control.name) { actions.changeButton(control) }
                 addView(row, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             }
@@ -354,6 +356,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         row(left, "touch", "Touch", end = if (state.touchButtons) "On" else "Off") {
             actions.setTouchButtons(!state.touchButtons)
         }
+        row(left, "symbols", "Symbols", end = state.symbols.title) { actions.setSymbols(state.symbols.next) }
         row(left, "reset", "Reset all") { actions.resetButtons() }
         body.addView(left, LinearLayout.LayoutParams(px(220), MATCH_PARENT))
         (controller.parent as? ViewGroup)?.removeView(controller)
@@ -375,6 +378,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         controlHint?.text = when {
             control != null -> control.hint
             row?.tag == "touch" -> "Buttons on the screen, for playing without a gamepad."
+            row?.tag == "symbols" -> "Whose button symbols to show. For the game itself too, see Advanced."
             row?.tag == "reset" -> "Put every button back to the default."
             else -> state.gamepad?.let { "Gamepad: $it" } ?: "No gamepad found, so use the touch buttons."
         }
@@ -476,6 +480,9 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         }
         row(list, "intro", "Skip the intro", end = if (state.skipIntro) "On" else "Off") {
             actions.setSkipIntro(!state.skipIntro)
+        }
+        row(list, "buttons", "Buttons in the game", end = if (state.gameButtons) "Symbols" else "Original") {
+            actions.setGameButtons(!state.gameButtons)
         }
         row(list, "backups", "Save backups", end = if (state.backups == 0) "None" else "${state.backups}") {
             actions.openBackups()

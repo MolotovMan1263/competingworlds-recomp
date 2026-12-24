@@ -129,6 +129,12 @@ class Settings:
         for name in inputs:
             self.pad.set("GCPad1", name, text)
 
+    def use_pad(self, device):
+        """Sets which gamepad plays. One that was set by hand to something else stays."""
+        now = self.pad.get("GCPad1", "Device")
+        if device and device != now and now.startswith(("XInput/", "SDL/")):
+            self.pad.set("GCPad1", "Device", device)
+
     def reset_controls(self):
         shutil.copyfile(self.defaults / "GCPadNew.ini", self.pad.path)
         self.load()

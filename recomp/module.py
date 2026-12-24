@@ -87,19 +87,34 @@ def build(kit, clang, lld, generated, out, jobs, march):
     if done:
         print(f"[{done}/{count}] already compiled", flush=True)
 
-    def compile_one(pair):
+    again = []
+
+    def compile_one(pair, last=False):
         source, target = pair
+        if len(again) > 12 and not last:  # not a passing problem
+            return None
         part = target.with_suffix(".part")
-        call([*clang, "-c", *options, "-o", part, source], out)
+        try:
+            call([*clang, "-c", *options, "-o", part, source], out)
+        except CompileError:
+            if last:
+                raise
+            again.append(pair)  # perhaps for lack of memory: once more later, one at a time
+            return None
         part.replace(target)
         return source.name
     pool = ThreadPoolExecutor(max(1, jobs))
     try:
         for name in pool.map(compile_one, todo):
-            done += 1
-            print(f"[{done}/{count}] {name}", flush=True)
+            if name:
+                done += 1
+                print(f"[{done}/{count}] {name}", flush=True)
     finally:
         pool.shutdown(cancel_futures=True)
+    for pair in [p for p in todo if not p[1].exists()]:
+        name = compile_one(pair, last=True)
+        done += 1
+        print(f"[{done}/{count}] {name}", flush=True)
 
     libraries = []
     for name in ("ucrtbase", "ntdll"):

@@ -43,6 +43,11 @@ data class HomeState(
     val gamepad: String? = null,
     /** The input that triggers each GameCube control, e.g. Z to "R1". */
     val mapping: Map<PadControl, String> = emptyMap(),
+    val symbols: Symbols = Symbols.AUTO,
+    /** The kind of symbols to draw, which AUTO takes from the gamepad. */
+    val symbolsShown: Symbols = Symbols.XBOX,
+    /** Whether the game's own prompts show them too. */
+    val gameButtons: Boolean = false,
     val touchButtons: Boolean = true,
     val showSpeed: Boolean = false,
     val skipIntro: Boolean = true,

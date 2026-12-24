@@ -16,6 +16,7 @@ Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to
 - 16:9 widescreen, optional 60 fps overworld (30 in the original), higher resolution
 - 120 fps (beta) on Android devices with a 120 Hz screen and a Qualcomm chip that supports it: the graphics chip predicts a
   picture between every two. Off by default, in the pause menu under Display. Tested on an Odin 2 Portal
+  and an AYN Thor
 - Much shorter loading times, automatic change to disc 2
 - A launcher for PC with disc setup, display settings, button mapping, bonuses and cheats
 - An Android launcher with its own art: saves with export and import, button mapping, save backups
@@ -59,7 +60,7 @@ with its path. This command shows what is still missing:
 ## Build for PC
 
 Double-click `Competing Worlds.cmd`. Choose both discs under **Discs**, select **Build the game**, and wait. After that
-the first screen has **Play**. The launcher works with a mouse, a keyboard or an Xbox controller, and uses your
+the first screen has **Play**. The launcher works with a mouse, a keyboard or a gamepad, and uses your
 disc's own art once the game is built.
 
 The same from the command line:
@@ -68,8 +69,12 @@ The same from the command line:
     python build.py play
 
 The processor needs AVX2 (Intel from 2013, AMD from 2015). For an older one, add `--cpu x86-64-v2`.
-Xbox controllers work right away. On the keyboard: arrows to move, X = A, Z = B, C = X, S = Y, Enter = Start.
-F11 or Alt+Enter switches full screen. Settings and saves are in `C:\tw\user`. Leave the disc 2 ISO where it is, the game reads it from there.
+Xbox, PlayStation and Switch Pro controllers can be used, and **Controls** shows the buttons with their own symbols. Under **Symbols** there you can choose PlayStation, Xbox or Nintendo ones for any controller, on Android too. The game's own prompts can show them as well: turn on **In-game buttons** under **Display**, or **Buttons in the game** under **Advanced** on Android. They follow your button mapping. The game takes
+the gamepad that was last used in the launcher, so switch it on before you press Play. On the keyboard: arrows to move, X = A, Z = B, C = X, S = Y, Enter = Start.
+F11 or Alt+Enter switches full screen, and Esc leaves it. Close the window to end the game.
+
+**Saves** imports and exports `.gci` files, the format Dolphin uses, and can go back to the last versions of each slot.
+ Settings and saves are in `C:\tw\user`. Leave the disc 2 ISO where it is, the game reads it from there.
 
 ## HD textures
 
@@ -81,7 +86,7 @@ Android also its portraits, world maps and buttons, on the lower screen as well.
 If skits flicker on PC, turn on **Load all first**. It needs 16 GB of memory.
 
 On Android, most packs need a graphics chip that supports BC7 textures. The AYN Thor's does. Unpack the pack on a PC and
-copy its folder to the device: PandaVenom's v0.96 takes 9.4 GB unpacked. This is new and hasn't been tried on a device yet.
+copy its folder to the device: PandaVenom's v0.96 takes 9.4 GB unpacked. So far it was tried briefly on an AYN Thor.
 
 ## Windows: the download that needs no other tools
 

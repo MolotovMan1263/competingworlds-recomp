@@ -64,6 +64,8 @@ void Apply(const Core::CPUThreadGuard& guard, const Value (&values)[N], bool wid
 constexpr u32 WORLD_60FPS_FLAG = 0x800017FC;
 constexpr u32 WORLD_60FPS_ON = 0x36304650;
 constexpr u32 CHEAT_FLAGS = 0x800017F8;
+constexpr u32 SNOW_FLAG = 0x800017F4;
+constexpr u32 SNOW_STARTED = 0x534E4F57;
 
 constexpr u32 SAVE_POINTER = 0x8035A768;
 constexpr u32 SAVE_SIZE = 8064;
@@ -531,14 +533,21 @@ bool DrawSnow(CPUState& cpu, GPFifo::GPFifoManager& fifo)
   // Position and texture coordinate of the corners.
   constexpr s8 CORNERS[4][2] = {{-6, 6}, {6, 6}, {6, -6}, {-6, -6}};
   constexpr u8 COORDS[4][2] = {{0, 192}, {15, 192}, {15, 207}, {0, 207}};
-  // Between two groups the game can be interrupted. It then comes back to the same place.
-  static bool s_started = false;
+  // Between two groups the game can be interrupted. It then comes back to the same place. This is
+  // noted in the game's memory, so that a savestate made at that moment has it too.
+  u8* const started_at = Ram(cpu, SNOW_FLAG, 4);
+  if (!started_at)
+    return false;
+  const auto set_started = [started_at](bool started) {
+    const u32 value = started ? Common::swap32(SNOW_STARTED) : 0;
+    std::memcpy(started_at, &value, sizeof(value));
+  };
 
   const u32 sda = cpu.gpr[13], sda2 = cpu.gpr[2], stack = cpu.gpr[1];
   u32 index = cpu.gpr[29];
   if (index == 0)
-    s_started = false;
-  else if (!s_started)
+    set_started(false);
+  else if (Common::swap32(started_at) != SNOW_STARTED)
     return false;
 
   const u8* const flakes_at = Ram(cpu, sda - 31416, 4);
@@ -572,7 +581,7 @@ bool DrawSnow(CPUState& cpu, GPFifo::GPFifoManager& fifo)
     SendMatrixHeader(fifo, 0);
     for (u32 i = 0; i < 12; ++i)
       fifo.Write32(i % 5 == 0 ? 0x3F800000 : 0);
-    s_started = true;
+    set_started(true);
     index = 1;
   }
 
@@ -646,7 +655,7 @@ bool DrawSnow(CPUState& cpu, GPFifo::GPFifoManager& fifo)
   {
     fifo.Write16(VERTEX_FORMAT >> 16);
     fifo.Write32(format);
-    s_started = false;
+    set_started(false);
     cpu.pc = 0x8002B17C;
   }
   return true;

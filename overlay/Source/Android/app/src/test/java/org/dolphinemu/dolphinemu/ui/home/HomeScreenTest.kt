@@ -48,6 +48,8 @@ class HomeScreenTest {
         override fun openSlot(slot: Int) { calls += "slot $slot" }
         override fun startBuild() { calls += "build" }
         override fun stopBuild() { calls += "stop" }
+        override fun setSymbols(symbols: Symbols) { calls += "symbols $symbols" }
+        override fun setGameButtons(on: Boolean) { calls += "game buttons $on" }
         override fun setDiscArt(on: Boolean) { calls += "art $on" }
     }
 
@@ -172,6 +174,45 @@ class HomeScreenTest {
         view.render(ready.copy(mapping = ready.mapping + (PadControl.X to "L1")))
         layOut(view)
         assertEquals("X", view.findFocus()?.tag)
+    }
+
+    @Test
+    fun buttonSymbols() {
+        for (kind in Symbols.entries.drop(1)) {
+            val view = home(ready.copy(symbols = kind, symbolsShown = kind))
+            view.show(HomeSection.CONTROLS)
+            layOut(view)
+            view.findViewWithTag<View>("symbols").requestFocus()
+            shoot(view, "19-symbols-${kind.name.lowercase()}")
+            view.findFocus().performClick()
+        }
+        assertEquals(listOf("symbols XBOX", "symbols NINTENDO", "symbols AUTO"), calls)
+
+        assertEquals(Symbols.PLAYSTATION, Symbols.shown(Symbols.PLAYSTATION, null))
+        assertEquals(Symbols.XBOX, Symbols.shown(Symbols.AUTO, null))
+        assertEquals(listOf("L1", "LB", "L"), Symbols.entries.drop(1).map { it.word("L1") })
+
+        // What has no symbol, or no room, is written out instead.
+        val canvas = android.graphics.Canvas(android.graphics.Bitmap.createBitmap(200, 40, android.graphics.Bitmap.Config.ARGB_8888))
+        val painter = SymbolPainter(org.robolectric.RuntimeEnvironment.getApplication())
+        fun drawn(text: String, room: Float = 200f) = painter.draw(canvas, text, Symbols.PLAYSTATION, 0f, 20f, 30f, room)
+        assertTrue(drawn("A") && drawn("L1 / D-pad") && drawn("Left stick"))
+        for (kind in Symbols.entries.drop(1)) {
+            for (input in listOf("A", "B", "X", "Y", "L1", "R1", "L2", "R2", "L3", "R3", "Start", "Select", "Right stick")) {
+                assertTrue(kind.picture(input) in SymbolPainter.pictures(org.robolectric.RuntimeEnvironment.getApplication()))
+            }
+        }
+
+        // The setting for the game follows the mapping, and leaves out what it has no picture for.
+        assertEquals("playstation S E W N R1 L2 R2 START LS RS DPAD", Symbols.PLAYSTATION.forGame(ready.mapping))
+        assertEquals("nintendo - E W N R1 L2 R2 START LS RS DPAD", Symbols.NINTENDO.forGame(ready.mapping + (PadControl.A to "Axis 5")))
+        calls.clear()
+        val advanced = home(ready)
+        advanced.show(HomeSection.ADVANCED)
+        layOut(advanced)
+        advanced.findViewWithTag<View>("buttons").performClick()
+        assertEquals(listOf("game buttons true"), calls)
+        assertFalse(drawn("Not set") || drawn("Axis 5") || drawn("A / Space") || drawn("Start", 20f))
     }
 
     @Test

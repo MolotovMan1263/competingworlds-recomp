@@ -15,7 +15,6 @@ code and pictures made from your disc: keep it, and any app built from it, to yo
 import argparse
 import glob
 import hashlib
-import json
 import os
 import shutil
 import subprocess
@@ -26,7 +25,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from recomp import KIT, VERSION, VERSION_CODE, assets, bundle, default_work, hooks, link, module, toolkit  # noqa: E402
+from recomp import (KIT, VERSION, VERSION_CODE, assets, bundle, default_work, hdpack, hooks, link, module,  # noqa: E402
+                    read_state, toolkit, write_state)
 from recomp.disc import Disc, DiscError  # noqa: E402
 
 GAME = "GQSEAF"
@@ -152,12 +152,10 @@ class Build:
 
     # Steps that are done are remembered, with what they were made from.
     def done(self, step, key="1"):
-        return self.state_file.exists() and json.loads(self.state_file.read_text()).get(step) == key
+        return read_state(self.state_file).get(step) == key
 
     def mark(self, step, key="1"):
-        state = json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
-        state[step] = key
-        self.state_file.write_text(json.dumps(state, indent=1))
+        write_state(self.state_file, {**read_state(self.state_file), step: key})
 
     def disc(self, number):
         path = getattr(self.args, f"disc{number}")
@@ -496,7 +494,7 @@ class Build:
             if not (user / "Config" / file.name).exists():
                 (user / "Config").mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(file, user / "Config" / file.name)
-        state = json.loads(self.state_file.read_text()) if self.state_file.exists() else {}
+        state = read_state(self.state_file)
         program, module = self.runtime / "moderngekko-run.exe", self.work / f"pcgame/g{GAME}_recomp.dll"
         if not program.exists() or not module.exists():
             raise Stop("Build the PC version first: python build.py pc --disc1 ... --disc2 ...")
@@ -536,6 +534,11 @@ class Build:
             raise Stop("Something is missing, see above.")
 
 
+def most_jobs():
+    """Half of the processor's threads, unless there is too little memory: compiling one file can take 450 MB."""
+    return max(1, min((os.cpu_count() or 4) // 2, int((hdpack.memory() - 3) / 0.5)))
+
+
 def main():
     steps = {"check": Build.check, "fetch": Build.fetch, "extract": Build.extract, "pc": Build.pc, "play": Build.play,
              "android": Build.android_app, "app": Build.device_app, "windows": Build.windows_app, "test": Build.test, "save-changes": Build.save_changes}
@@ -547,7 +550,7 @@ def main():
     p.add_argument("--disc-art", action="store_true", help="Android: use the menu art from your disc in the launcher")
     p.add_argument("--key", help="app: make a release, signed with the key that this properties file describes")
     p.add_argument("--cpu", help="PC: oldest processor to support, x86-64-v2 or x86-64-v3. By default what fits this PC")
-    p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) // 2))
+    p.add_argument("--jobs", type=int, default=most_jobs())
     for name in ("clang", "sdk", "ndk", "java"):
         p.add_argument(f"--{name}", help=f"where to find the {name}, if it isn't found by itself")
     args, args.extra = p.parse_known_args()
