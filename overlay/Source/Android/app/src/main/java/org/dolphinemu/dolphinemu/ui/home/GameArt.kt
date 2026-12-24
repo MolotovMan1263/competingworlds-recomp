@@ -46,8 +46,10 @@ class GameArt private constructor(context: Context) {
     private val fromDisc = discArt(context)
     val unit = minOf(context.resources.displayMetrics.widthPixels, context.resources.displayMetrics.heightPixels) / 491f
 
+    private val pack = context.applicationContext
+
     private fun load(name: String): Bitmap? = if (!fromDisc) null else try {
-        (build.made(name)?.inputStream() ?: assets.open("symphonia/$name")).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inScaled = false }) }
+        ((HdFont.picture(pack, name) ?: build.made(name))?.inputStream() ?: assets.open("symphonia/$name")).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inScaled = false }) }
     } catch (_: IOException) {
         null
     }
@@ -183,7 +185,7 @@ class GameArt private constructor(context: Context) {
         paint.colorFilter = tint(color)
         for (c in value.toString().reversed()) {
             val i = c - '0'
-            src.set(i * 16, 0, i * 16 + 16, 24)
+            src.set(i * digits.width / 16, 0, (i + 1) * digits.width / 16, digits.height)
             dst.set(at, y, at + 16 * s, y + size)
             canvas.drawBitmap(digits, src, dst, paint)
             at -= 13.5f * s
@@ -235,7 +237,9 @@ class GameArt private constructor(context: Context) {
 
     private fun edge(canvas: Canvas, from: Bitmap, x0: Int, y0: Int, x1: Int, y1: Int, l: Float, t: Float, r: Float, b: Float) {
         if (r <= l || b <= t) return
-        src.set(x0, y0, x1, y1)
+        // In pixels of the disc's 24 x 24 corners. Those of a texture pack are larger.
+        val k = from.width / 24
+        src.set(if (x0 == 23) from.width - 1 else x0 * k, if (y0 == 23) from.height - 1 else y0 * k, x1 * k, y1 * k)
         dst.set(l, t, r, b)
         canvas.drawBitmap(from, src, dst, paint)
     }
@@ -284,6 +288,7 @@ class GameArt private constructor(context: Context) {
         /** Screens made after this get the pictures that are there now. */
         fun reload() {
             instance = null
+            WorldMaps.reload()
         }
 
         fun get(context: Context): GameArt = instance ?: GameArt(context.applicationContext).also { instance = it }

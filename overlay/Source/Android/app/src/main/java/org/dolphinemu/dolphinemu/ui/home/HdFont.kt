@@ -13,18 +13,54 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** The game's menu font from a texture pack, for the launcher. Kept in the same order as the disc's, at twice the size. */
+/**
+ * The game's menu font and menu pictures from a texture pack, for the launcher and the lower screen.
+ * The font is kept in the same order as the disc's, at twice the size.
+ */
 object HdFont {
     private const val CELL = 52 // a letter of 48 pixels with a margin
     private const val WIDTH = 16 * CELL
     private const val HEIGHT = 6 * CELL
     private const val ON = "hd_font"
+    private const val MADE = "hd_art_made"
+    private const val VERSION = 2 // raise it when more is taken out of a pack
     private val name = Regex("""tex1_24x24_([0-9a-f]{16})_.*\.(?:png|dds)""", RegexOption.IGNORE_CASE)
 
-    private fun file(context: Context) = File(context.filesDir, "hdfont.png")
+    private val picture = Regex("""tex1_\d+x\d+_(?:m_)?([0-9a-f]{16})_.*\.(?:png|dds)""", RegexOption.IGNORE_CASE)
 
-    /** Takes the letters out of a pack with these [files], or forgets the earlier font if there are none. */
+    private fun file(context: Context) = File(context.filesDir, "hdfont.png")
+    private fun folder(context: Context) = File(context.filesDir, "hdart")
+
+    private fun isOn(context: Context) = PreferenceManager.getDefaultSharedPreferences(context).getBoolean(ON, true)
+
+    /** The pack's version of one of the pictures in GameArt, such as face_1.png. Null without one. */
+    fun picture(context: Context, name: String): File? =
+        File(folder(context), name).takeIf { isOn(context) && it.exists() }
+
+    /** Whether the pack was chosen in an older version of the app, which took less out of it. */
+    fun outdated(context: Context) = PreferenceManager.getDefaultSharedPreferences(context).getInt(MADE, 0) < VERSION
+
+    fun markMade(context: Context) =
+        PreferenceManager.getDefaultSharedPreferences(context).edit().putInt(MADE, VERSION).apply()
+
+    private fun makePictures(context: Context, files: Array<String>, read: (String) -> ByteArray?) {
+        val names = context.assets.open("hdart.txt").bufferedReader().useLines { lines ->
+            lines.filter { ' ' in it }.associate { it.substringAfter(' ') to it.substringBefore(' ') }
+        }
+        val out = folder(context)
+        out.deleteRecursively()
+        out.mkdirs()
+        for (path in files) {
+            val hash = picture.matchEntire(path.substringAfterLast('/'))?.groupValues?.get(1)?.lowercase() ?: continue
+            val name = names[hash] ?: continue
+            val bitmap = read(path)?.let(::decode) ?: continue
+            File(out, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    /** Takes the letters and pictures out of a pack with these [files], and forgets those of an earlier pack. */
     fun make(context: Context, files: Array<String>, read: (String) -> ByteArray?) {
+        makePictures(context, files, read)
         val letters = context.assets.open("hdfont.txt").bufferedReader().useLines { lines ->
             lines.filter { it.length > 2 }.associate { it.substring(2) to it[0] }
         }
@@ -61,7 +97,7 @@ object HdFont {
 
     /** The font to use in place of [disc], whose letters stay where the pack has none. */
     fun over(context: Context, disc: Bitmap?): Bitmap? {
-        if (!file(context).exists() || !PreferenceManager.getDefaultSharedPreferences(context).getBoolean(ON, true)) return disc
+        if (!file(context).exists() || !isOn(context)) return disc
         val pack = BitmapFactory.decodeFile(file(context).path, BitmapFactory.Options().apply { inScaled = false })
         if (pack == null || pack.width != WIDTH || pack.height != HEIGHT) return disc
         val out = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)

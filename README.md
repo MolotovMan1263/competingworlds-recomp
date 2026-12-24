@@ -73,7 +73,8 @@ F11 or Alt+Enter switches full screen. Settings and saves are in `C:\tw\user`. L
 
 The game can use texture packs made for Dolphin, as PNG or DDS files. Download one yourself, unpack it, and choose its
 folder under **Display > HD textures** on PC, or **Resolution > HD textures** on Android. The pack stays where it is and is never changed. This project doesn't include or
-host any packs. If the pack has the game's menu font, the launcher uses it too.
+host any packs. If the pack has the game's menu font, the launcher uses it too, and on
+Android also its portraits, world maps and buttons, on the lower screen as well.
 
 If skits flicker on PC, turn on **Load all first**. It needs 16 GB of memory.
 
@@ -136,7 +137,7 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
 - **Windows download:** builds the whole game from both discs with only its own files, and runs it as fast as the version built
   with Visual Studio. On one PC, which also has developer tools installed.
 - **HD textures:** PandaVenom's pack (v0.96, 7,030 textures) in a story scene, a town, a battle and on the overworld, on one PC.
-  It cost little or no speed there. Not yet on Android.
+  It cost little or no speed there. On an AYN Thor, a town and the overworld ran at full speed without stutter.
 - **PC:** story scenes, towns, the overworld, battles, saving and the change to disc 2, in short sessions.
   Nobody has played it from start to finish yet.
 - **Android:** it builds, and the launcher passes its tests on a PC. It has been played on an AYN Odin 2 Portal and an AYN Thor (8 Gen 2), but not from start to finish.

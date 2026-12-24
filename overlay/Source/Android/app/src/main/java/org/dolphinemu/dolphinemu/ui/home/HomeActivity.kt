@@ -289,6 +289,10 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
             if (textures.looking) return@launch
             textures = TextureState(name ?: "", count, gone = name == null)
             refresh()
+            if (name != null && HdFont.outdated(this@HomeActivity)) {
+                HdFont.markMade(this@HomeActivity)
+                takeArt { ContentHandler.doFileSearch(folder, TexturePack.EXTENSIONS, true) }
+            }
         }
     }
 
@@ -329,18 +333,22 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
             StringSetting.SYMPHONIA_TEXTURES.setString(NativeConfig.LAYER_BASE, uri.toString())
             BooleanSetting.GFX_HIRES_TEXTURES.setBoolean(NativeConfig.LAYER_BASE, true)
         }
+        HdFont.markMade(this)
+        HdFont.setOn(this, true)
         loadPack()
-        lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    HdFont.make(applicationContext, files) { path ->
-                        contentResolver.openInputStream(ContentHandler.unmangle(path))?.use { it.readBytes() }
-                    }
+        lifecycleScope.launch { takeArt { files } }
+    }
+
+    /** Gives the launcher and the lower screen the pack's font and pictures. */
+    private suspend fun takeArt(files: () -> Array<String>) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                HdFont.make(applicationContext, files()) { path ->
+                    contentResolver.openInputStream(ContentHandler.unmangle(path))?.use { it.readBytes() }
                 }
             }
-            HdFont.setOn(this@HomeActivity, true)
-            redraw()
         }
+        redraw()
     }
 
     override fun changeButton(control: PadControl) = whenReady {

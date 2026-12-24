@@ -36,7 +36,7 @@ class WorldMaps private constructor(context: Context) {
     private val pictures = HashMap<Int, Bitmap>()
 
     private fun open(name: String): InputStream =
-        DeviceBuild.get(context).made(name)?.inputStream() ?: context.assets.open("symphonia/$name")
+        (HdFont.picture(context, name) ?: DeviceBuild.get(context).made(name))?.inputStream() ?: context.assets.open("symphonia/$name")
 
     val places: List<Place> = try {
         open("places.txt").bufferedReader().useLines { lines ->
@@ -63,6 +63,11 @@ class WorldMaps private constructor(context: Context) {
         const val HEIGHT = 57600f
 
         @Volatile private var instance: WorldMaps? = null
+
+        fun reload() {
+            instance = null
+        }
+
         fun get(context: Context): WorldMaps =
             instance ?: WorldMaps(context.applicationContext).also { instance = it }
     }

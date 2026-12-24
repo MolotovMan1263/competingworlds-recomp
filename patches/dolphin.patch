@@ -1489,18 +1489,43 @@ index 69a0968..94e7e1e 100644
    TextureCacheBase.h
    TextureConfig.cpp
 diff --git a/Source/Core/VideoCommon/HiresTextures.cpp b/Source/Core/VideoCommon/HiresTextures.cpp
-index 869671e..4414e39 100644
+index 869671e..6c18b4c 100644
 --- a/Source/Core/VideoCommon/HiresTextures.cpp
 +++ b/Source/Core/VideoCommon/HiresTextures.cpp
-@@ -17,6 +17,7 @@
+@@ -8,6 +8,7 @@
+ #include <string_view>
+ #include <unordered_map>
+ #include <utility>
++#include <vector>
+ #include <xxhash.h>
+ 
+ #include <fmt/format.h>
+@@ -17,11 +18,14 @@
  #include "Common/FileUtil.h"
  #include "Common/Logging/Log.h"
  #include "Common/StringUtil.h"
 +#include "Core/Config/StaticRecompSettings.h"
  #include "Core/Config/ConfigManager.h"
  #include "Core/System.h"
++#include "VideoCommon/Assets/CustomTextureData.h"
  #include "VideoCommon/Assets/DirectFilesystemAssetLibrary.h"
-@@ -85,14 +86,20 @@ void HiresTexture::Update()
+ #include "VideoCommon/OnScreenDisplay.h"
+ #include "VideoCommon/Resources/CustomResourceManager.h"
++#include "VideoCommon/Resources/TextureDataResource.h"
+ #include "VideoCommon/VideoConfig.h"
+ 
+ constexpr std::string_view s_format_prefix{"tex1_"};
+@@ -29,6 +33,9 @@ constexpr std::string_view s_format_prefix{"tex1_"};
+ static std::unordered_map<std::string, std::shared_ptr<HiresTexture>> s_hires_texture_cache;
+ static std::unordered_map<std::string, bool> s_hires_texture_id_to_arbmipmap;
+ 
++// Faces in skits and letters appear suddenly, so the originals would flash up while these load.
++static std::vector<std::shared_ptr<HiresTexture>> s_early_textures;
++
+ static auto s_file_library = std::make_shared<VideoCommon::DirectFilesystemAssetLibrary>();
+ 
+ namespace
+@@ -85,14 +92,20 @@ void HiresTexture::Update()
    }
  
    const std::string& game_id = SConfig::GetInstance().GetGameID();
@@ -1523,6 +1548,74 @@ index 869671e..4414e39 100644
  
      const auto texture_paths =
          Common::DoFileSearch(texture_directory, extensions, /*recursive*/ true);
+@@ -123,6 +136,16 @@ void HiresTexture::Update()
+           s_file_library->SetAssetIDMapData(filename, std::map<std::string, std::filesystem::path>{
+                                                           {"texture", StringToPath(path)}});
+ 
++          std::string folder = path;
++          Common::ToLower(&folder);
++          if (folder.find("/skits/") != std::string::npos ||
++              (folder.find("/ui/") != std::string::npos &&
++               folder.find("/sheets/") == std::string::npos))
++          {
++            s_early_textures.push_back(
++                std::make_shared<HiresTexture>(has_arbitrary_mipmaps, filename));
++          }
++
+           if (g_ActiveConfig.bCacheHiresTextures)
+           {
+             auto hires_texture =
+@@ -156,10 +179,38 @@ void HiresTexture::Update()
+ void HiresTexture::Clear()
+ {
+   s_hires_texture_cache.clear();
++  s_early_textures.clear();
+   s_hires_texture_id_to_arbmipmap.clear();
+   s_file_library = std::make_shared<VideoCommon::DirectFilesystemAssetLibrary>();
+ }
+ 
++// Loads these textures a few at a time and marks them as used, so that they aren't unloaded.
++void HiresTexture::KeepEarlyTexturesLoaded()
++{
++  constexpr size_t most_memory = 512 * 1024 * 1024;
++  constexpr int most_at_once = 32;
++
++  size_t memory = 0;
++  int loading = 0;
++  for (const auto& texture : s_early_textures)
++  {
++    if (const auto data = texture->LoadTexture()->GetData())
++    {
++      for (const auto& slice : data->m_slices)
++      {
++        for (const auto& level : slice.m_levels)
++          memory += level.data.size();
++      }
++    }
++    else
++    {
++      ++loading;
++    }
++    if (memory > most_memory || loading >= most_at_once)
++      return;
++  }
++}
++
+ std::shared_ptr<HiresTexture> HiresTexture::Search(const TextureInfo& texture_info)
+ {
+   auto [base_filename, has_arb_mipmaps] = GetNameArbPair(texture_info);
+diff --git a/Source/Core/VideoCommon/HiresTextures.h b/Source/Core/VideoCommon/HiresTextures.h
+index f577aeb..4345188 100644
+--- a/Source/Core/VideoCommon/HiresTextures.h
++++ b/Source/Core/VideoCommon/HiresTextures.h
+@@ -26,6 +26,7 @@ public:
+   static void Update();
+   static void Clear();
+   static void Shutdown();
++  static void KeepEarlyTexturesLoaded();
+   static std::shared_ptr<HiresTexture> Search(const TextureInfo& texture_info);
+ 
+   HiresTexture(bool has_arbitrary_mipmaps, std::string id);
 diff --git a/Source/Core/VideoCommon/OnScreenDisplay.cpp b/Source/Core/VideoCommon/OnScreenDisplay.cpp
 index 8ab5463..84c1a8d 100644
 --- a/Source/Core/VideoCommon/OnScreenDisplay.cpp
@@ -1537,6 +1630,20 @@ index 8ab5463..84c1a8d 100644
        current_y += DrawMessage(index++, msg, ImVec2(current_x, current_y), time_left);
    }
  }
+diff --git a/Source/Core/VideoCommon/TextureCacheBase.cpp b/Source/Core/VideoCommon/TextureCacheBase.cpp
+index c5d6096..7c5a1d1 100644
+--- a/Source/Core/VideoCommon/TextureCacheBase.cpp
++++ b/Source/Core/VideoCommon/TextureCacheBase.cpp
+@@ -779,6 +779,9 @@ void TextureCacheBase::OnFrameEnd()
+   FlushEFBCopies();
+ 
+   Cleanup(g_presenter->FrameCount());
++
++  if (g_ActiveConfig.bHiresTextures && g_presenter->FrameCount() % 15 == 0)
++    HiresTexture::KeepEarlyTexturesLoaded();
+ }
+ 
+ void TCacheEntry::DoState(PointerWrap& p)
 diff --git a/Source/Core/VideoCommon/VertexLoaderManager.cpp b/Source/Core/VideoCommon/VertexLoaderManager.cpp
 index e3d3b9f..5690ba3 100644
 --- a/Source/Core/VideoCommon/VertexLoaderManager.cpp

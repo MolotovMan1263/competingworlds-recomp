@@ -737,12 +737,15 @@ class HomeScreenTest {
     fun packFont() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val made = File(app.filesDir, "hdfont.png")
-        val pack = System.getenv("HD_FONT")?.let { File(it).listFiles() }?.map { it.path.replace('\\', '/') }?.toTypedArray()
+        val pack = System.getenv("HD_FONT")?.let { File(it).walk().filter { file -> file.isFile } }?.map { it.path.replace('\\', '/') }?.toList()?.toTypedArray()
         try {
             if (pack != null) {
                 HdFont.make(app, pack) { File(it).readBytes() }
                 assertTrue(made.exists())
+                val pictures = app.assets.open("hdart.txt").bufferedReader().readLines().map { it.substringBefore(' ') }
+                assertEquals(emptyList<String>(), pictures.filter { HdFont.picture(app, "$it.png") == null })
                 GameArt.reload()
+                lowerScreen()
                 for (section in listOf(null, HomeSection.SAVES, HomeSection.CONTROLS, HomeSection.TEXTURES)) {
                     val view = home(ready.copy(textures = TextureState("GQS", 7030, on = true)))
                     view.show(section)
@@ -753,6 +756,7 @@ class HomeScreenTest {
             // A pack without letters, or with broken files, gives the usual font back.
             HdFont.make(app, arrayOf("a/tex1_24x24_02c0c2f208d90cf3_68a5e3ec0de32714_8.dds", "a/other.png")) { ByteArray(200) }
             assertFalse(made.exists())
+            assertEquals(null, HdFont.picture(app, "face_1.png"))
         } finally {
             made.delete()
             GameArt.reload()
