@@ -218,10 +218,11 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
 
     private fun readMapping(): Map<PadControl, String> {
         val pad = EmulatedController.getGcPad(0)
+        val vendor = Symbols.gamepad()?.vendorId
         return PadControl.entries.associateWith { control ->
             val group = pad.getGroup(control.group)
             control.inputs.map { MappingText.describe(group.getControl(it).getControlReference().getExpression()) }
-                .distinct().joinToString(" / ")
+                .distinct().joinToString(" / ").let { Symbols.places(it, vendor) }
         }
     }
 

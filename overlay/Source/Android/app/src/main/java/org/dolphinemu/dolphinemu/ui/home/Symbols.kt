@@ -51,9 +51,9 @@ enum class Symbols(val title: String) {
             PadControl.START, PadControl.STICK, PadControl.C_STICK, PadControl.DPAD
         )
 
-        /** Whether the game's own prompts show these symbols too. */
+        /** Whether the game's own prompts show these symbols too. Choosing a set is enough to turn it on. */
         fun inGame(context: Context) =
-            PreferenceManager.getDefaultSharedPreferences(context).getBoolean(KEY_GAME, false)
+            PreferenceManager.getDefaultSharedPreferences(context).getBoolean(KEY_GAME, chosen(context) != AUTO)
 
         fun setInGame(context: Context, on: Boolean) =
             PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean(KEY_GAME, on).apply()
@@ -77,9 +77,19 @@ enum class Symbols(val title: String) {
         fun shown(chosen: Symbols, gamepad: InputDevice?) = when {
             chosen != AUTO -> chosen
             gamepad?.vendorId == 0x054C -> PLAYSTATION
-            gamepad?.vendorId == 0x057E -> NINTENDO
+            gamepad?.vendorId == 0x057E || gamepad?.vendorId == AYN -> NINTENDO
             else -> XBOX
         }
+
+        private const val AYN = 0x2020
+        private val SWAPPED = mapOf("A" to "B", "B" to "A", "X" to "Y", "Y" to "X")
+
+        /**
+         * Android's button names stand for places: A is the lowest one. AYN's built-in gamepads go by the letters
+         * printed on them instead, where B is the lowest. This turns a [MappingText] of theirs into places.
+         */
+        fun places(text: String, vendor: Int?) =
+            if (vendor == AYN) text.split(" / ").joinToString(" / ") { SWAPPED[it] ?: it } else text
 
         fun shown(context: Context) = shown(chosen(context), gamepad())
 

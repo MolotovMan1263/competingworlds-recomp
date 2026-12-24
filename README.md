@@ -69,7 +69,7 @@ The same from the command line:
     python build.py play
 
 The processor needs AVX2 (Intel from 2013, AMD from 2015). For an older one, add `--cpu x86-64-v2`.
-Xbox, PlayStation and Switch Pro controllers can be used, and **Controls** shows the buttons with their own symbols. Under **Symbols** there you can choose PlayStation, Xbox or Nintendo ones for any controller, on Android too. The game's own prompts can show them as well: turn on **In-game buttons** under **Display**, or **Buttons in the game** under **Advanced** on Android. They follow your button mapping. The game takes
+Xbox, PlayStation and Switch Pro controllers can be used, and **Controls** shows the buttons with their own symbols. Under **Symbols** there you can choose PlayStation, Xbox or Nintendo ones for any controller, on Android too. The game's own prompts then show them as well, and follow your button mapping. To keep the original buttons in the game, use **In-game buttons** under **Display**, or **Buttons in the game** under **Advanced** on Android. The game takes
 the gamepad that was last used in the launcher, so switch it on before you press Play. On the keyboard: arrows to move, X = A, Z = B, C = X, S = Y, Enter = Start.
 F11 or Alt+Enter switches full screen, and Esc leaves it. Close the window to end the game.
 

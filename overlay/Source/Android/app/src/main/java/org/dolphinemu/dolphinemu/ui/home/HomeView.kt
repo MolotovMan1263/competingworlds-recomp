@@ -378,7 +378,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         controlHint?.text = when {
             control != null -> control.hint
             row?.tag == "touch" -> "Buttons on the screen, for playing without a gamepad."
-            row?.tag == "symbols" -> "Whose button symbols to show. For the game itself too, see Advanced."
+            row?.tag == "symbols" -> "Whose button symbols to show, here and in the game."
             row?.tag == "reset" -> "Put every button back to the default."
             else -> state.gamepad?.let { "Gamepad: $it" } ?: "No gamepad found, so use the touch buttons."
         }

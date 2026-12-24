@@ -203,6 +203,20 @@ class HomeScreenTest {
             }
         }
 
+        // The AYN Thor's own buttons, mapped to the places that they have on a GameCube controller
+        val thor = mapOf(PadControl.A to "B", PadControl.B to "Y", PadControl.X to "A", PadControl.Y to "X")
+        assertEquals("playstation S E W N R1 L2 R2 START LS RS DPAD".replace("S E W N", "S W E N"),
+            Symbols.PLAYSTATION.forGame(ready.mapping + thor.mapValues { Symbols.places(it.value, 0x2020) }))
+        assertEquals("B / L1", Symbols.places("B / L1", 0x045E))
+
+        // Choosing a set turns it on in the game as well, until it's switched off there.
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        assertFalse(Symbols.inGame(app))
+        Symbols.choose(app, Symbols.PLAYSTATION)
+        assertTrue(Symbols.inGame(app))
+        Symbols.setInGame(app, false)
+        assertFalse(Symbols.inGame(app))
+
         // The setting for the game follows the mapping, and leaves out what it has no picture for.
         assertEquals("playstation S E W N R1 L2 R2 START LS RS DPAD", Symbols.PLAYSTATION.forGame(ready.mapping))
         assertEquals("nintendo - E W N R1 L2 R2 START LS RS DPAD", Symbols.NINTENDO.forGame(ready.mapping + (PadControl.A to "Axis 5")))

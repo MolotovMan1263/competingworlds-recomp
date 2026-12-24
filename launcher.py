@@ -201,7 +201,7 @@ class Launcher:
             switch("60 fps overworld", "SymphoniaWorld60fps", False, "The original draws the overworld at 30."),
             switch("Background blur", "SymphoniaBlur", True, "The original blurs distant scenery in towns and dungeons."),
             switch("Skip the intro", "SymphoniaSkipIntro", True, "Goes straight to the title screen."),
-            Row("In-game buttons", "Same as Symbols" if self.state().get("game_buttons") else "Original", self.switch_buttons,
+            Row("In-game buttons", "Same as Symbols" if self.game_buttons else "Original", self.switch_buttons,
                 "The buttons in the game's own prompts. Symbols is on the Controls page."),
             Row("HD textures", "On" if s.graphics_switch("HiresTextures") else "Off", self.open_textures,
                 "Use a texture pack that you downloaded.")]
@@ -240,7 +240,7 @@ class Launcher:
                                 "Each control can have one of each.", pad=pad))
         chosen = self.state().get("symbols")
         rows.append(Row("Symbols", glyphs.KINDS.get(chosen, "Automatic"), self.next_symbols,
-                        "Whose button symbols to show. For the game itself too, see Display."))
+                        "Whose button symbols to show, here and in the game. Display can turn them off in the game."))
         rows.append(Row("Reset all", act=self.settings.reset_controls, hint="Goes back to the original buttons."))
         return "Controls", rows
 
@@ -249,8 +249,14 @@ class Launcher:
         chosen = self.state().get("symbols")
         return chosen if chosen in glyphs.KINDS else self.pad.kind
 
+    @property
+    def game_buttons(self):
+        """Whether the game's prompts show the symbols too. Choosing a set is enough to turn it on."""
+        state = self.state()
+        return state.get("game_buttons", state.get("symbols") in glyphs.KINDS)
+
     def switch_buttons(self):
-        write_state(self.state_file, {**self.state(), "game_buttons": not self.state().get("game_buttons")})
+        write_state(self.state_file, {**self.state(), "game_buttons": not self.game_buttons})
 
     def next_symbols(self):
         kinds = [None, *glyphs.KINDS]
@@ -486,7 +492,7 @@ class Launcher:
             return
         self.gone, self.message = False, ""
         self.settings.use_pad(self.pad.device)
-        shown = glyphs.for_game(self.symbols, lambda inputs: self.settings.control(inputs)[0]) if self.state().get("game_buttons") else ""
+        shown = glyphs.for_game(self.symbols, lambda inputs: self.settings.control(inputs)[0]) if self.game_buttons else ""
         if shown or self.settings.core.get("Core", "SymphoniaButtons"):
             self.settings.core.set("Core", "SymphoniaButtons", shown)
         self.pad.stop()  # the game reads the gamepad now
