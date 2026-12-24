@@ -16,6 +16,7 @@ Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to
 - 16:9 widescreen, optional 60 fps overworld (30 in the original), higher resolution
 - 120 fps (beta) on Android devices with a 120 Hz screen and a Qualcomm chip that supports it: the graphics chip predicts a
   picture between every two. Off by default, in the pause menu under Display. Tested on an Odin 2 Portal
+  and an AYN Thor
 - Much shorter loading times, automatic change to disc 2
 - A launcher for PC with disc setup, display settings, button mapping, bonuses and cheats
 - An Android launcher with its own art: saves with export and import, button mapping, save backups
