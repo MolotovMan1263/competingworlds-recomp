@@ -94,13 +94,13 @@ def _write(path, data):
     os.replace(part, path)
 
 
-def put(user, slot, data):
-    """Puts a save into a slot. The one that is there now becomes an older version."""
+def put(user, slot, data, keep=True):
+    """Puts a save into a slot. The one that is there now becomes an older version, unless keep is False."""
     parse(data)
     data = data[:8] + f"TOS_{slot - 1:03d}".encode().ljust(32, b"\0") + data[40:]
     now = slots(user).get(slot)
     target = now.path if now else card(user) / f"AF-GQSE-TOS_{slot - 1:03d}.gci"
-    if target.exists():
+    if keep and target.exists():
         kept = older(user) / f"{target.stem}_{time.strftime('%Y%m%d-%H%M%S')}.gci"
         if not kept.exists():  # twice within a second: the first one is the older save, so keep that
             _write(kept, target.read_bytes())

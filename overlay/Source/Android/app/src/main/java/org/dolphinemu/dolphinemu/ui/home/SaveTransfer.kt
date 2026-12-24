@@ -35,18 +35,27 @@ object SaveTransfer {
     fun find(card: File, slot: Int): File? = card.listFiles { file -> file.name.endsWith(".gci", ignoreCase = true) }
         .orEmpty().firstOrNull { file -> runCatching { SaveReader.readOne(file)?.number }.getOrNull() == slot }
 
-    /** Puts a save into [slot]. What is there now is kept as a backup. Only while the game isn't running. */
-    fun install(bytes: ByteArray, slot: Int, card: File, backups: File) {
+    /** Puts a save into [slot]. What is there now is kept as a backup, unless [keep] is false. Only while the game isn't running. */
+    fun install(bytes: ByteArray, slot: Int, card: File, backups: File, keep: Boolean = true) {
         check(bytes)
         val moved = bytes.copyOf()
         val name = "TOS_%03d".format(Locale.ROOT, slot - 1).toByteArray(Charsets.US_ASCII)
         for (i in 0 until NAME_SIZE) moved[NAME_AT + i] = name.getOrElse(i) { 0 }
-        replace(moved, find(card, slot) ?: File(card, fileName(slot)), backups)
+        replace(moved, find(card, slot) ?: File(card, fileName(slot)), backups, keep)
     }
 
-    fun replace(bytes: ByteArray, target: File, backups: File) {
+    /** Changes the save in [slot]. Returns false if that made no difference, and then nothing is written or backed up. */
+    fun change(slot: Int, card: File, backups: File, keep: Boolean, how: (ByteArray) -> ByteArray): Boolean {
+        val before = checkNotNull(find(card, slot)) { "slot $slot is empty" }.readBytes()
+        val after = how(before)
+        if (after.contentEquals(before)) return false
+        install(after, slot, card, backups, keep)
+        return true
+    }
+
+    fun replace(bytes: ByteArray, target: File, backups: File, keep: Boolean = true) {
         target.parentFile?.mkdirs()
-        if (target.exists()) {
+        if (keep && target.exists()) {
             backups.mkdirs()
             val time = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
             val kept = File(backups, target.name.removeSuffix(".gci") + "_$time.gci")

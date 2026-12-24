@@ -14,7 +14,9 @@ enum class HomeSection(val title: String, val inMenu: Boolean = true) {
     CONTROLS("Controls"),
     DISCS("Discs"),
     ADVANCED("Advanced"),
-    TEXTURES("HD textures", false)
+    TEXTURES("HD textures", false),
+    EDIT("Edit", false),
+    WEAPONS("Weapons", false)
 }
 
 /** One party member as the game's Load screen shows them. [id] is 1 for Lloyd to 9 for Kratos. */
@@ -30,6 +32,12 @@ data class SaveSlot(
     val gald: Long, val encounters: Int, val maxCombo: Int, val party: List<Member>
 )
 
+/** Weapons and Fell Arm power in the save of [slot], Lloyd first. See [SaveWeapons]. */
+data class WeaponState(val slot: Int, val items: List<Int>, val power: List<Int>, val awake: Boolean)
+
+/** What the Edit screen shows of the save in [slot]. [grade] is in hundredths, [cooks] is how many mastered every recipe. */
+data class EditState(val slot: Int, val gald: Int, val grade: Int, val cooks: Int)
+
 /** Everything the home screen shows. Holds no native objects, so it can be rendered in tests. */
 data class HomeState(
     val scanning: Boolean = true,
@@ -37,6 +45,8 @@ data class HomeState(
     val disc2: String? = null,
     val otherRegionFound: Boolean = false,
     val saves: List<SaveSlot> = emptyList(),
+    val edit: EditState? = null,
+    val weapons: WeaponState? = null,
     val resolution: Int = 1,
     val widescreen: Boolean = true,
     val textures: TextureState = TextureState(),
@@ -51,6 +61,8 @@ data class HomeState(
     val touchButtons: Boolean = true,
     val showSpeed: Boolean = false,
     val skipIntro: Boolean = true,
+    /** Build new shaders while playing, rather than stopping the game for them. */
+    val backgroundShaders: Boolean = true,
     val backups: Int = 0,
     /** Whether the launcher uses the game's menu art, or null if it isn't there yet. */
     val discArt: Boolean? = null,

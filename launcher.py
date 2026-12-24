@@ -13,12 +13,12 @@ import tkinter as tk
 import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
-from tkinter import filedialog
+from tkinter import filedialog, simpledialog
 from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from recomp import KIT, VERSION, default_work, glyphs, hdpack, look, read_state, saves, settings, write_state  # noqa: E402
+from recomp import KIT, VERSION, default_work, glyphs, hdpack, items, look, read_state, saves, settings, weapons, write_state  # noqa: E402
 from recomp.disc import Disc, DiscError  # noqa: E402
 from recomp.gamepad import Gamepad  # noqa: E402
 
@@ -36,6 +36,11 @@ KEYS = {"Up": "UP", "Down": "DOWN", "Left": "LEFT", "Right": "RIGHT", "Return": 
         "period": "PERIOD", "slash": "SLASH", "semicolon": "SEMICOLON", "minus": "MINUS", "equal": "EQUALS",
         "bracketleft": "LBRACKET", "bracketright": "RBRACKET", "apostrophe": "APOSTROPHE", "backslash": "BACKSLASH",
         "Insert": "INSERT", "Delete": "DELETE", "Home": "HOME", "End": "END", "Prior": "PRIOR", "Next": "NEXT"}
+LONGEST = 12  # entries in a column, before a list gets pages
+# Where Back leads from pages that aren't opened from the home screen.
+BACK = {"textures": "display", "slot": "saves", "edit": "slot", "weapons": "edit", "weapon": "weapons", "power": "weapon", "gear": "edit",
+        "worn": "gear", "piece": "worn", "items": "edit", "kind": "items", "affection": "edit", "cooking": "edit"}
+EDITS = {"number", *BACK} - {"textures", "slot"}  # pages that need the save in the open slot
 PAD_COMMANDS = {"Button A": "act", "Button B": "back", "Pad N": "up", "Pad S": "down", "Pad W": "left", "Pad E": "right",
                 "Left Y+": "up", "Left Y-": "down", "Left X-": "left", "Left X+": "right"}
 KEY_COMMANDS = {"Return": "act", "space": "act", "Escape": "back", "BackSpace": "back"}
@@ -51,6 +56,17 @@ class Row:
     hint: str = ""
     ink: str = "teal"
     pad: str = ""  # a gamepad button to show in the middle
+
+
+@dataclass
+class Number:
+    """A number in a save, for the page that sets one."""
+    title: str
+    read: Callable
+    write: Callable
+    steps: tuple
+    most: int
+    came: str = "edit"  # the page to go back to
 
 
 class Work:
@@ -96,6 +112,8 @@ class Launcher:
         self.build = self.game = None
         self.step, self.share, self.span, self.shown = "", 0.0, (0.0, 0.0), None
         self.slot, self.gone = 1, False  # the save slot that is open; whether a missing disc 2 was pointed out
+        self.who, self.kept = 0, False  # on the pages that edit a save: the character, and whether this visit already kept the old one
+        self.place, self.kind, self.number = 0, "", None  # there too: the gear slot, the kind of item, and the number being set
         self.timer = None
         self.waiting = None  # the controls row that waits for a new button
         self.pad, self.held, self.pad_shown = Gamepad(), set(), None
@@ -109,8 +127,9 @@ class Launcher:
         self.canvas.pack()
         self.look = look.Look(self.canvas, self.art, self.settings.graphics_switch("HiresTextures"))
         root.iconphoto(True, self.look.icon)
-        self.spots = []
+        self.spots, self.first = [], 0
         root.bind("<Key>", self.key)
+        root.bind("<MouseWheel>", self.wheel)
         self.canvas.bind("<Motion>", self.hover)
         self.canvas.bind("<Button-1>", self.click)
         self.canvas.bind("<Button-3>", lambda event: self.back())
@@ -149,7 +168,14 @@ class Launcher:
     # Pages: each returns its title and rows
 
     def rows(self):
-        return getattr(self, f"page_{self.page}")()
+        try:
+            return getattr(self, f"page_{self.page}")()
+        except (saves.SaveError, OSError) as problem:
+            if self.page not in EDITS:
+                raise
+            # The save was removed or replaced while it was open here.
+            self.page, self.at, self.message = "saves", 0, str(problem)
+            return self.page_saves()
 
     def page_home(self):
         if self.game:
@@ -278,10 +304,145 @@ class Launcher:
         now = saves.slots(user).get(self.slot)
         rows = [Row("Import", act=self.import_save, hint="Choose a .gci file." + (" The save that is here now is kept below." if now else "")),
                 Row("Export", act=self.export_save if now else None, hint="Saves a copy as a .gci file, for Dolphin on any device.")]
-        for old in saves.backups(user, self.slot)[:8]:
+        if now:
+            fine = weapons.usable(now.path.read_bytes())
+            rows.append(Row("Edit", act=(lambda: self.go("edit")) if fine else None,
+                            hint="Change weapons, gear, items, money and more." if fine else "This save is damaged."))
+        for old in saves.backups(user, self.slot)[:7]:
             rows.append(Row(f"{old.replaced:%b} {old.replaced.day}, {old.replaced:%H:%M}", str(old), lambda old=old: self.restore(old),
                             "Go back to this version, replaced at that time. The current save is kept too."))
         return f"Slot {self.slot}: {now or 'Empty'}", rows
+
+    def page_edit(self):
+        data = self.save_data()
+        cooks = sum(items.mastered(data, who) == items.RECIPES for who in range(9))
+        return f"Edit slot {self.slot}", [
+            Row("Weapons", act=lambda: self.go("weapons"), hint="Give anyone any weapon they can use, and set the power of the Fell Arms."),
+            Row("Gear", act=lambda: self.go("gear"), hint="Armor, head, arms and two accessories for each character."),
+            Row("Items", act=lambda: self.go("items"), hint="Gels, food, EX Gems and more. Items of the story aren't listed, because they could break it."),
+            Row("Gald", f"{items.gald(data):,}", lambda: self.open_number(Number(
+                "Gald", lambda now: items.gald(now), items.set_gald, (0, 1000, 10_000, 100_000, 1_000_000, 10_000_000, items.MOST_GALD), items.MOST_GALD)),
+                "The money you carry."),
+            Row("Grade", f"{items.grade(data) / 100:,.2f}", lambda: self.open_number(Number(
+                "Grade", lambda now: items.grade(now) // 100, lambda old, value: items.set_grade(old, value * 100),
+                (0, 100, 500, 1000, 2500, 5000, items.MOST_GRADE // 100), items.MOST_GRADE // 100)),
+                "For the Grade Shop, which opens after you finish the game."),
+            Row("Affection", act=lambda: self.go("affection"), hint="How much each of the others likes Lloyd. It changes some scenes."),
+            Row("Cooking", f"{cooks} of 9 are masters", lambda: self.go("cooking"), "Master every recipe. You still have to find the recipes in the game.")]
+
+    def page_gear(self):
+        data = self.save_data()
+
+        def worn(who):
+            names = [items.name(items.worn(data, who, place)) for place in range(len(items.SLOTS)) if items.worn(data, who, place)]
+            return ", ".join(names) or "Nothing"
+        return f"Gear in slot {self.slot}", [
+            Row(person, worn(who), lambda who=who: self.open_gear(who), "Choose what this character wears.") for who, person in enumerate(items.PEOPLE)]
+
+    def page_worn(self):
+        data = self.save_data()
+        rows = []
+        for place, (title, _) in enumerate(items.SLOTS):
+            item = items.worn(data, self.who, place)
+            piece = next((gear for gear in items.choices(self.who, place) if gear.item == item), None)
+            rows.append(Row(title, items.name(item), lambda place=place: self.open_place(place), items.about(piece) if piece else "Choose something to wear."))
+        return f"{items.PEOPLE[self.who]}'s gear", rows
+
+    def page_piece(self):
+        now = items.worn(self.save_data(), self.who, self.place)
+        person, (title, _) = items.PEOPLE[self.who], items.SLOTS[self.place]
+
+        def put(item):
+            return lambda: self.change(lambda data: items.wear(data, self.who, self.place, item), f"{person}, {title.lower()}: {items.name(item)}.")
+        rows = [Row("Nothing", act=put(0), hint="Takes it off and puts it in the bag.", ink="gold" if not now else "teal")]
+        for gear in items.choices(self.who, self.place):
+            rows.append(Row(gear.name, "Worn" if gear.item == now else "", put(gear.item),
+                            (items.about(gear) or "Has a special effect, but doesn't change stats") + ". The old one goes to the bag.", "gold"))
+        return f"{person}, {title.lower()}", rows
+
+    def page_items(self):
+        data = self.save_data()
+        return f"Items in slot {self.slot}", [
+            Row(kind, f"{sum(items.count(data, item) > 0 for item, _ in things)} of {len(things)} kinds", lambda kind=kind: self.open_kind(kind),
+                f"You can carry {items.limit(data)} of each.") for kind, things in items.BAG.items()]
+
+    def page_kind(self):
+        data = self.save_data()
+        things, most = items.BAG[self.kind], items.limit(data)
+        rows = [Row("All of these", f"{most} each", lambda: self.change(lambda now: items.set_count(now, [item for item, _ in things], most), f"You now have {most} of each."),
+                    f"Fills up everything on this list to {most}.", "gold")]
+        for item, name in things:
+            held = items.count(data, item)
+            rows.append(Row(name, str(held), lambda item=item, name=name: self.open_number(Number(
+                name, lambda now: items.count(now, item), lambda old, value: items.set_count(old, [item], value),
+                sorted({0, 1, 5, 10, 15, most}), most, "kind")), "Choose how many you have.", "teal" if held else "grey"))
+        return self.kind, rows
+
+    def page_affection(self):
+        data = self.save_data()
+        return f"Affection in slot {self.slot}", [
+            Row(person, f"{items.affection(data, who):,}", lambda who=who, person=person: self.open_number(Number(
+                f"{person}'s affection", lambda now: items.affection(now, who), lambda old, value: items.set_affection(old, who, value),
+                (0, 100, 250, 500, 750, 1000, 1500, 2000), items.MOST_AFFECTION, "affection")),
+                "Who likes Lloyd most changes some scenes later in the story.") for who, person in enumerate(items.PEOPLE) if who]
+
+    def page_cooking(self):
+        data = self.save_data()
+
+        def master(people, text):
+            return lambda: self.change(lambda now: items.master(now, people), text)
+        return f"Cooking in slot {self.slot}", [
+            Row("Everyone", act=master(range(9), "Everyone has mastered every recipe."), hint="Masters every recipe for all nine characters."),
+            *(Row(person, f"{items.mastered(data, who)} of {items.RECIPES}", master([who], f"{person} has mastered every recipe."),
+                  "Mastered recipes. Choose to master all of them.") for who, person in enumerate(items.PEOPLE))]
+
+    def page_number(self):
+        number = self.number
+        now = number.read(self.save_data())
+
+        def put(value):
+            return lambda: self.change(lambda data: number.write(data, value), f"{number.title}: {value:,}.")
+        rows = [Row(f"{value:,}", "Now" if value == now else "", put(value), f"Any number up to {number.most:,} works.", "gold") for value in number.steps]
+        return f"{number.title}: {now:,}", [*rows, Row("Type a number", act=self.type_number, hint=f"From 0 to {number.most:,}.")]
+
+    def page_weapons(self):
+        data = self.save_data()
+        rows = []
+        for who, person in enumerate(weapons.PEOPLE):
+            item = weapons.weapon(data, who)
+            power = f"   {weapons.power(data, who):,}" if item in weapons.FELL_ARMS else ""
+            rows.append(Row(person, weapons.name(item) + power, lambda who=who: self.open_person(who), "Choose a weapon, or set the power of a Fell Arm."))
+        awake = weapons.awake(data)
+        rows.append(Row("Fell Arm power", "On" if awake else "After Abyssion's quest", lambda: self.change(lambda now: weapons.set_awake(now, not awake), ""),
+                        "Finishing the quest turns this on. Off: Fell Arms add no attack." if awake
+                        else "On: the power counts right away. Turn it off again before you do the quest."))
+        return f"Weapons in slot {self.slot}", rows
+
+    def page_weapon(self):
+        data = self.save_data()
+        now, power = weapons.weapon(data, self.who), weapons.power(data, self.who)
+        person = weapons.PEOPLE[self.who]
+        rows = []
+        for item in weapons.KINDS[self.who]:
+            fell = item in weapons.FELL_ARMS
+            name = weapons.name(item)
+            rows.append(Row(name, f"Fell Arm   {power:,}" if fell else str(weapons.attack(item)),
+                            lambda item=item, name=name: self.change(lambda data: weapons.equip(data, self.who, item), f"{person} now has this weapon: {name}."),
+                            f"{person} has this one now." if item == now else
+                            "A Fell Arm. Its attack is its power." if fell else "The number is its attack. The old weapon goes to the bag.",
+                            "gold" if item == now else "teal"))
+        rows.append(Row("Power", f"{power:,}", lambda: self.go("power"), "For Fell Arms: normally 1 for each enemy this character defeats."))
+        return f"{person}: {weapons.name(now)}", rows
+
+    def page_power(self):
+        now = weapons.power(self.save_data(), self.who)
+        person = weapons.PEOPLE[self.who]
+
+        def put(value):
+            return lambda: self.change(lambda data: weapons.set_power(data, self.who, value), f"{person}'s Fell Arms now have {value:,} power.")
+        rows = [Row(f"{value:,}", "Now" if value == now else "", put(value), "Attack that a Fell Arm adds. The game counts up to 5,000.", "gold")
+                for value in (0, 100, 250, 500, 1000, 1500, 2000, 3000, weapons.MOST_POWER)]
+        return f"{person}'s Fell Arm power: {now:,}", [*rows, Row("Type a number", act=self.type_power, hint="Any number from 0 to 5,000.")]
 
     def page_bonuses(self):
         s = self.settings
@@ -332,17 +493,35 @@ class Launcher:
             self.waiting = None
             self.draw()
         elif self.page != "home":
-            self.go({"textures": "display", "slot": "saves"}.get(self.page, "home"))
+            left = self.page
+            self.go(self.number.came if left == "number" else BACK.get(left, "home"))
+            kinds = list(items.BAG)
+            self.at = {"weapon": self.who, "power": len(weapons.KINDS[self.who]), "worn": self.who, "piece": self.place,
+                       "kind": kinds.index(self.kind) if self.kind in kinds else 0, "edit": 2,
+                       "gear": 1, "items": 2, "affection": 5, "cooking": 6}.get(left, 0)
+            if left == "number":
+                self.at = self.came_from
+            self.draw()
+
+    def lost(self):
+        """Whether the save that is open here is gone. If so, this press only shows the list of saves."""
+        page = self.page
+        self.rows()
+        if page != self.page:
+            self.draw()
+        return page != self.page
 
     def act(self):
+        if self.lost():
+            return
         row = self.rows()[1][self.at]
         if not row.act:
             return
         self.message = ""
-        if self.game and self.page in ("display", "textures", "controls", "bonuses", "cheats", "slot"):
+        if self.game and (self.page in ("display", "textures", "controls", "bonuses", "cheats", "slot", "number") or BACK.get(self.page, "home") != "home"):
             self.message = "Close the game first. It would overwrite your changes."
         else:
-            row.act()
+            self.attempt(row.act, None)
         self.draw()
 
     def choose(self, number):
@@ -518,24 +697,78 @@ class Launcher:
             subprocess.Popen(["xdg-open", folder])
 
     def open_slot(self, slot):
-        self.slot = slot
+        self.slot, self.kept = slot, False
         self.go("slot")
 
     def attempt(self, what, done):
         """Does something with saves, and says how it went."""
         try:
             what()
-            self.message = done
-        except saves.SaveError as problem:
+            if done is not None:
+                self.message = done
+        except (saves.SaveError, ValueError) as problem:
             self.message = str(problem)
         except OSError as problem:
             self.message = f"That didn't work: {problem.strerror or problem}."
+
+    def save_data(self):
+        now = saves.slots(self.work / "user").get(self.slot)
+        if not now:
+            raise saves.SaveError(f"There is no save in slot {self.slot} anymore.")
+        return now.path.read_bytes()
+
+    def change(self, what, done):
+        """Changes the open save. Only the first change of a visit makes an older version, so that a dozen don't push out the rest."""
+        def write():
+            old = self.save_data()
+            new = what(old)
+            if new != old:
+                saves.put(self.work / "user", self.slot, new, keep=not self.kept)
+                self.kept = True
+        self.attempt(write, done)
+
+    def open_person(self, who):
+        self.who = who
+        self.go("weapon")
+        self.at = max(weapons.weapon(self.save_data(), who) - weapons.KINDS[who][0], 0)
+
+    def open_gear(self, who):
+        self.who = who
+        self.go("worn")
+
+    def open_place(self, place):
+        self.place = place
+        self.go("piece")
+        now = items.worn(self.save_data(), self.who, place)
+        self.at = next((i for i, gear in enumerate(items.choices(self.who, place), 1) if gear.item == now), 0)
+
+    def open_kind(self, kind):
+        self.kind = kind
+        self.go("kind")
+
+    def open_number(self, number):
+        self.number, self.came_from = number, self.at
+        self.go("number")
+
+    def type_number(self):
+        number = self.number
+        value = simpledialog.askinteger(number.title, f"From 0 to {number.most:,}:", parent=self.root, minvalue=0, maxvalue=number.most,
+                                        initialvalue=number.read(self.save_data()))
+        if value is not None:
+            self.change(lambda data: number.write(data, value), f"{number.title}: {value:,}.")
+
+    def type_power(self):
+        value = simpledialog.askinteger("Fell Arm power", "Power, from 0 to 5,000:", parent=self.root, minvalue=0, maxvalue=weapons.MOST_POWER,
+                                        initialvalue=weapons.power(self.save_data(), self.who))
+        if value is not None:
+            self.change(lambda data: weapons.set_power(data, self.who, value), f"{weapons.PEOPLE[self.who]}'s Fell Arms now have {value:,} power.")
 
     def import_save(self):
         path = filedialog.askopenfilename(parent=self.root, title=f"Choose a save for slot {self.slot}",
                                           filetypes=[("GameCube save", "*.gci"), ("All files", "*")])
         if path:
             self.attempt(lambda: saves.put(self.work / "user", self.slot, saves.load(path)), f"Imported into slot {self.slot}.")
+            self.kept = False
 
     def export_save(self):
         now = saves.slots(self.work / "user")[self.slot]
@@ -585,8 +818,11 @@ class Launcher:
             self.assign(key=name)
 
     def command(self, what):
+        if self.lost():
+            return
         count = len(self.rows()[1])
-        half = (count + 1) // 2
+        paged = count > self.columns * LONGEST
+        side = LONGEST if paged else -(-count // self.columns)
         if what == "act":
             self.act()
         elif what == "back":
@@ -594,8 +830,13 @@ class Launcher:
         elif what in ("up", "down"):
             self.at, self.message = (self.at + (1 if what == "down" else -1)) % count, ""
             self.draw()
-        elif what in ("left", "right") and self.columns == 2:
-            self.at, self.message = min(self.at + (half if self.at < half else -half), count - 1), ""
+        elif what in ("left", "right") and paged:
+            place = self.at + (side if what == "right" else -side)
+            self.at, self.message = place if 0 <= place < count else count - 1 if place >= count and self.at // side < (count - 1) // side else self.at, ""
+            self.draw()
+        elif what in ("left", "right") and self.columns > 1:
+            column = (self.at // side + (1 if what == "right" else -1)) % self.columns
+            self.at, self.message = min(column * side + self.at % side, count - 1), ""
             self.draw()
 
     def tick(self):
@@ -619,12 +860,20 @@ class Launcher:
         self.root.after(33, self.tick)
 
     def spot(self, event):
-        return next((i for i, (x0, y0, x1, y1) in enumerate(self.spots) if x0 <= event.x < x1 and y0 <= event.y < y1), None)
+        return next((self.first + i for i, (x0, y0, x1, y1) in enumerate(self.spots) if x0 <= event.x < x1 and y0 <= event.y < y1), None)
 
     def hover(self, event):
         i = self.spot(event)
         if i is not None and i != self.at and self.waiting is None:
             self.at, self.message = i, ""
+            self.draw()
+
+    def wheel(self, event):
+        """Turns the page of a long list."""
+        whole, count = self.columns * LONGEST, len(self.rows()[1])
+        place = self.first + (-whole if event.delta > 0 else whole)
+        if self.waiting is None and count > whole and 0 <= place < count:
+            self.at, self.message = place, ""
             self.draw()
 
     def click(self, event):
@@ -633,13 +882,18 @@ class Launcher:
             self.at = i
             self.act()
         elif self.page != "home" and event.y < 90:
-            self.back()
+            whole, count = self.columns * LONGEST, len(self.rows()[1])
+            if count > whole and event.x > 1000:
+                self.at = self.first + whole if self.first + whole < count else 0
+                self.draw()
+            else:
+                self.back()
 
     # Drawing
 
     @property
     def columns(self):
-        return 2 if self.page in ("home", "controls") else 1
+        return {"home": 2, "controls": 2, "weapon": 2, "piece": 2, "kind": 2}.get(self.page, 1)
 
     def draw(self):
         if self.closed:
@@ -647,7 +901,11 @@ class Launcher:
         self.canvas.delete("all")
         title, rows = self.rows()
         self.at = min(self.at, len(rows) - 1)
-        per_column = (len(rows) + 1) // 2 if self.columns == 2 else len(rows)
+        whole = self.columns * LONGEST
+        pages = -(-len(rows) // whole)
+        self.first = self.at // whole * whole  # of the entries on this page of a long list
+        per_column = LONGEST if pages > 1 else -(-len(rows) // self.columns)
+        pitch = min(44, 500 // per_column)
         home = self.page == "home"
         if home:
             self.look.home()
@@ -657,15 +915,17 @@ class Launcher:
             self.look.text(50, 50, title, size="title")
             if self.page == "controls" and self.pad.device:
                 self.look.text(1240, 50, self.look.shortened(self.pad.name, 700), "gold", right=True)
+            if pages > 1:
+                self.look.text(1240, 50, f"Page {self.first // whole + 1} of {pages}", "gold", right=True)
             left, top, right, bottom = 40, 96, 1240, 604
         self.look.window(left, top, right, bottom)
         wide = (right - left) / self.columns
         symbols = self.symbols
         self.spots = []
-        for i, row in enumerate(rows):
-            x, y = left + 46 + i // per_column * wide, top + 32 + i % per_column * 44
-            self.spots.append((x - 40, y - 22, x + wide - 50, y + 22))
-            if i == self.at:
+        for i, row in enumerate(rows[self.first:self.first + whole]):
+            x, y = left + 46 + i // per_column * wide, top + 32 + i % per_column * pitch
+            self.spots.append((x - 40, y - pitch // 2, x + wide - 50, y + pitch // 2))
+            if self.first + i == self.at:
                 self.look.cursor(x, y, wide * 0.4)
             self.look.text(x, y, row.label, "white" if row.act else "grey")
             ends = self.look.button(x + wide * 0.44, y, row.pad, symbols) if row.pad else 0

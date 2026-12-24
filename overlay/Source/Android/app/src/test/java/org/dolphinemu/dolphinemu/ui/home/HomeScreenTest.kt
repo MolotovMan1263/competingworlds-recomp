@@ -44,8 +44,17 @@ class HomeScreenTest {
         override fun rescanDiscs() { calls += "rescan" }
         override fun setShowSpeed(shown: Boolean) { calls += "speed$shown" }
         override fun setSkipIntro(skip: Boolean) { calls += "intro$skip" }
+        override fun setBackgroundShaders(on: Boolean) { calls += "shaders$on" }
         override fun openBackups() { calls += "backups" }
         override fun openSlot(slot: Int) { calls += "slot $slot" }
+        override fun openWeapon(who: Int) { calls += "weapon $who" }
+        override fun openGear() { calls += "gear" }
+        override fun openItems() { calls += "items" }
+        override fun openGald() { calls += "gald" }
+        override fun openGrade() { calls += "grade" }
+        override fun openAffection() { calls += "affection" }
+        override fun openCooking() { calls += "cooking" }
+        override fun setAwake(on: Boolean) { calls += "awake $on" }
         override fun startBuild() { calls += "build" }
         override fun stopBuild() { calls += "stop" }
         override fun setSymbols(symbols: Symbols) { calls += "symbols $symbols" }
@@ -80,7 +89,7 @@ class HomeScreenTest {
     }
 
     /** A made-up save file with the layout [SaveReader] describes. */
-    private fun saveFile(slot: Int = 1): ByteArray {
+    internal fun saveFile(slot: Int = 1): ByteArray {
         val data = java.nio.ByteBuffer.allocate(0x40 + 3 * 0x2000)
         fun text(at: Int, value: String) = value.forEachIndexed { i, c -> data.put(at + i, c.code.toByte()) }
         text(0, "GQSEAF")
@@ -206,8 +215,8 @@ class HomeScreenTest {
         // The AYN Thor's own buttons, mapped to the places that they have on a GameCube controller
         val thor = mapOf(PadControl.A to "B", PadControl.B to "Y", PadControl.X to "A", PadControl.Y to "X")
         assertEquals("playstation S E W N R1 L2 R2 START LS RS DPAD".replace("S E W N", "S W E N"),
-            Symbols.PLAYSTATION.forGame(ready.mapping + thor.mapValues { Symbols.places(it.value, 0x2020) }))
-        assertEquals("B / L1", Symbols.places("B / L1", 0x045E))
+            Symbols.PLAYSTATION.forGame(ready.mapping + thor.mapValues { Symbols.places(it.value, true) }))
+        assertEquals("B / L1", Symbols.places("B / L1", false))
 
         // Choosing a set turns it on in the game as well, until it's switched off there.
         val app = org.robolectric.RuntimeEnvironment.getApplication()
@@ -217,6 +226,15 @@ class HomeScreenTest {
         Symbols.setInGame(app, false)
         assertFalse(Symbols.inGame(app))
 
+        // A guess, until the player shows the lowest button of that gamepad
+        assertTrue(Symbols.byLetter(app, 0x2020, 0x0112))
+        assertFalse(Symbols.byLetter(app, 0x045E, 0x02E0))
+        assertFalse(Symbols.knowsLowest(app, 0x2020, 0x0112))
+        Symbols.setLowest(app, 0x2020, 0x0112, false)
+        assertTrue(Symbols.knowsLowest(app, 0x2020, 0x0112))
+        assertFalse(Symbols.byLetter(app, 0x2020, 0x0112))
+        assertTrue(Symbols.byLetter(app, 0x2020, 0x0111)) // another one stays as it was
+
         // The setting for the game follows the mapping, and leaves out what it has no picture for.
         assertEquals("playstation S E W N R1 L2 R2 START LS RS DPAD", Symbols.PLAYSTATION.forGame(ready.mapping))
         assertEquals("nintendo - E W N R1 L2 R2 START LS RS DPAD", Symbols.NINTENDO.forGame(ready.mapping + (PadControl.A to "Axis 5")))
@@ -225,7 +243,8 @@ class HomeScreenTest {
         advanced.show(HomeSection.ADVANCED)
         layOut(advanced)
         advanced.findViewWithTag<View>("buttons").performClick()
-        assertEquals(listOf("game buttons true"), calls)
+        advanced.findViewWithTag<View>("shaders").performClick()
+        assertEquals(listOf("game buttons true", "shadersfalse"), calls)
         assertFalse(drawn("Not set") || drawn("Axis 5") || drawn("A / Space") || drawn("Start", 20f))
     }
 
@@ -426,6 +445,182 @@ class HomeScreenTest {
         assertEquals(1, card.listFiles()!!.size)
         assertTrue(SaveBackup.list(old).first().file.readBytes().contentEquals(changed))
         root.deleteRecursively()
+    }
+
+    /** A made-up save that [SaveWeapons] accepts: everyone has the first weapon they can use. */
+    private fun weaponSave(): ByteArray {
+        val bytes = saveFile()
+        val data = java.nio.ByteBuffer.wrap(bytes)
+        SaveWeapons.people.indices.forEach { who ->
+            val first = SaveWeapons.choices(who).first()
+            data.putShort(0x40 + 0x2200 + 0x2B8 + who * 0x118 + 0x4A, first.item.toShort())
+            data.putShort(0x40 + 0x2200 + 0x2B8 + who * 0x118 + 0x3C, (50 + first.stats[0]).toShort())
+            data.putShort(0x40 + 0x2200 + 0x2B8 + who * 0x118 + 0x2A, 500) // their own attack, times 10
+        }
+        return SaveWeapons.sign(bytes)
+    }
+
+    @Test
+    fun weaponsGoIntoSaves() {
+        val before = weaponSave()
+        val slash = 0x40 + 0x2200 + 0x2B8 + 0x3C
+        fun held(save: ByteArray, item: Int) = save[0x40 + 0x2200 + 0xEAD + item].toInt()
+        val blade = SaveWeapons.equip(before, 0, 154)
+        assertEquals("Material Blade", SaveWeapons.name(154))
+        assertEquals(154, SaveWeapons.read(blade, 1)!!.items[0])
+        assertEquals(50 + 820, java.nio.ByteBuffer.wrap(blade).getShort(slash).toInt())
+        assertEquals(1, held(blade, 135))
+        assertEquals(135, SaveWeapons.read(before, 1)!!.items[0]) // the original stays as it was
+        val back = SaveWeapons.equip(blade, 0, 135)
+        assertEquals(50 + 70, java.nio.ByteBuffer.wrap(back).getShort(slash).toInt())
+        assertEquals(0 to 1, held(back, 135) to held(back, 154))
+        assertEquals(5000, SaveWeapons.read(SaveWeapons.setPower(before, 3, 99999), 1)!!.power[3])
+        val awake = SaveWeapons.setAwake(before, true)
+        assertTrue(SaveWeapons.read(awake, 1)!!.awake)
+        assertTrue(before.contentEquals(SaveWeapons.setAwake(awake, false)))
+        assertTrue(runCatching { SaveWeapons.equip(before, 0, 174) }.isFailure) // Colette's
+        before[0x3000] = 7
+        assertEquals(null, SaveWeapons.read(before, 1))
+        assertTrue(runCatching { SaveWeapons.setPower(before, 0, 1) }.isFailure)
+        assertFalse(SaveWeapons.usable(ByteArray(0)))
+
+        // Only the first of several changes makes a backup.
+        val root = java.nio.file.Files.createTempDirectory("weapons").toFile()
+        val card = File(root, "card")
+        val old = File(root, "old")
+        SaveTransfer.install(blade, 1, card, old)
+        SaveTransfer.install(back, 1, card, old)
+        SaveTransfer.install(awake, 1, card, old, keep = false)
+        assertEquals(1, old.listFiles()!!.size)
+        assertTrue(SaveWeapons.read(SaveTransfer.find(card, 1)!!.readBytes(), 1)!!.awake)
+
+        // A change that makes no difference isn't the first one: the next still has to be backed up.
+        assertFalse(SaveTransfer.change(1, card, old, true) { SaveWeapons.equip(it, 0, 135) })
+        assertEquals(1, old.listFiles()!!.size)
+        Thread.sleep(1100) // backups are named by the second
+        assertTrue(SaveTransfer.change(1, card, old, true) { SaveWeapons.equip(it, 0, 154) })
+        assertEquals(2, old.listFiles()!!.size)
+        assertTrue(runCatching { SaveTransfer.change(3, card, old, true) { it } }.isFailure)
+        root.deleteRecursively()
+    }
+
+    /** With a real save and what recomp/weapons.py made of it. */
+    @Test
+    fun weaponsMatchThePcVersion() {
+        val folder = File(System.getenv("WEAPON_CHECK") ?: return)
+        val save = File(folder, "iselia.gci").readBytes()
+        fun hash(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val lines = File(folder, "expected.txt").readLines()
+        for (line in lines) {
+            val parts = line.split(" ")
+            val (who, item) = parts.dropLast(1).takeLast(2).map { it.toInt() }
+            val made = when (parts[0]) {
+                "a" -> SaveWeapons.setAwake(save, true)
+                "p" -> SaveWeapons.setPower(
+                    SaveWeapons.equip(SaveWeapons.equip(save, who, item), who, SaveWeapons.choices(who).first().item), who, item * 20
+                )
+                else -> SaveWeapons.equip(save, who, item)
+            }
+            assertEquals(line, parts.last(), hash(made))
+        }
+        println("weapons compared: ${lines.size}")
+    }
+
+    @Test
+    fun weaponPage() {
+        val state = ready.copy(edit = EditState(2, 1234, 0, 0), weapons = WeaponState(2, listOf(154, 172, 189, 204, 214, 241, 257, 273, 227), listOf(5000, 0, 1234, 5000, 0, 5000, 5000, 5000, 5000), false))
+        val view = home(state)
+        view.show(HomeSection.SAVES)
+        layOut(view)
+        view.show(HomeSection.WEAPONS)
+        layOut(view)
+        assertEquals("who0", view.findFocus()?.tag)
+        shoot(view, "11-weapons")
+        view.press(View.FOCUS_RIGHT)
+        assertEquals("who5", view.findFocus()?.tag)
+        view.findFocus().performClick()
+        repeat(4) { view.press(View.FOCUS_DOWN) }
+        assertEquals("awake", view.findFocus()?.tag)
+        view.findFocus().performClick()
+        assertEquals(listOf("weapon 5", "awake true"), calls)
+        view.render(state.copy(weapons = state.weapons!!.copy(awake = true)))
+        layOut(view)
+        assertEquals("awake", view.findFocus()?.tag)
+        shoot(view, "11-weapons-awake")
+        assertTrue(view.back())
+        assertEquals(HomeSection.EDIT, view.open)
+        assertTrue(view.back())
+        assertEquals(HomeSection.SAVES, view.open)
+        layOut(view)
+        assertEquals("slot2", view.findFocus()?.tag)
+    }
+
+    @Test
+    fun editPage() {
+        val state = ready.copy(edit = EditState(2, SaveItems.MOST_GALD, SaveItems.MOST_GRADE, 9), weapons = WeaponState(2, List(9) { 154 }, List(9) { 0 }, false))
+        val view = home(state)
+        view.show(HomeSection.EDIT)
+        layOut(view)
+        assertEquals("weapons", view.findFocus()?.tag)
+        shoot(view, "12-edit")
+        val wanted = listOf("gear", "items", "gald", "grade", "affection", "cooking")
+        for (tag in wanted) {
+            view.press(View.FOCUS_DOWN)
+            assertEquals(tag, view.findFocus()?.tag)
+            view.findFocus().performClick()
+        }
+        assertEquals(wanted, calls)
+        view.show(HomeSection.WEAPONS)
+        view.back()
+        layOut(view)
+        assertEquals(HomeSection.EDIT, view.open)
+        assertEquals("weapons", view.findFocus()?.tag)
+        view.render(state.copy(edit = null))
+        layOut(view)
+        shoot(view, "12-edit-damaged")
+    }
+
+    /** With real saves and what recomp/items.py made of them. */
+    @Test
+    fun itemsMatchThePcVersion() {
+        val folder = File(System.getenv("WEAPON_CHECK") ?: return)
+        fun hash(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val saves = mutableMapOf<String, ByteArray>()
+        val lines = File(folder, "items-expected.txt").readLines()
+        for (line in lines) {
+            val parts = line.split("\t")
+            val save = saves.getOrPut(parts[0]) { File(folder, parts[0]).readBytes() }
+            val (a, b, c) = parts.subList(2, 5).map { it.toInt() }
+            val made = when (parts[1]) {
+                "wear" -> SaveItems.wear(save, a, GearSlot.entries[b], c)
+                "equip" -> SaveWeapons.equip(save, a, c)
+                "count" -> SaveItems.setCount(save, listOf(a), b)
+                "gald" -> SaveItems.setGald(save, a)
+                "grade" -> SaveItems.setGrade(save, a)
+                "affection" -> SaveItems.setAffection(save, a, b)
+                "cook" -> SaveItems.master(save, listOf(a))
+                else -> error(line)
+            }
+            assertEquals(line, parts[5], hash(made))
+            if (parts[1] == "wear") assertEquals(parts[6], SaveItems.name(c) + ": " + SaveItems.about(c))
+        }
+        println("items compared: ${lines.size}")
+    }
+
+    @Test
+    fun savesTakeItems() {
+        val before = weaponSave()
+        val gel = SaveItems.setCount(before, listOf(1, 2), 99)
+        assertEquals(20 to 20, SaveItems.count(gel, 1) to SaveItems.count(gel, 2))
+        assertEquals(0, SaveItems.count(before, 1))
+        assertEquals(SaveItems.MOST_GALD, SaveItems.gald(SaveItems.setGald(before, Int.MAX_VALUE)))
+        assertEquals(24, SaveItems.mastered(SaveItems.master(before, listOf(4)), 4))
+        assertTrue(runCatching { SaveItems.setAffection(before, 0, 5) }.isFailure)
+        assertTrue(runCatching { SaveItems.wear(before, 0, GearSlot.ARMOR, 291) }.isFailure) // Colette's
+        assertEquals("+10% attack", SaveItems.about(418))
+        assertEquals("Mumbane", SaveItems.name(290))
+        before[0x3000] = 7
+        assertTrue(runCatching { SaveItems.setGald(before, 1) }.isFailure)
     }
 
     @Test

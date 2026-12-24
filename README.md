@@ -17,10 +17,11 @@ Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to
 - 120 fps (beta) on Android devices with a 120 Hz screen and a Qualcomm chip that supports it: the graphics chip predicts a
   picture between every two. Off by default, in the pause menu under Display. Tested on an Odin 2 Portal
   and an AYN Thor
-- Much shorter loading times, automatic change to disc 2
+- Much shorter loading times, automatic change to disc 2. The game keeps running while slow storage, such as an SD card, is busy
 - A launcher for PC with disc setup, display settings, button mapping, bonuses and cheats
 - An Android launcher with its own art: saves with export and import, button mapping, save backups
 - Optional Grade Shop bonuses from the start, cheats, fast forward, intro skip
+- A save editor: weapons and the power of the Fell Arms, armor and accessories, items, Gald, Grade, affection and cooking
 - Press Start to skip any movie, including the narration of a new game
 - Use an HD texture pack that you downloaded
 - On dual-screen Android devices: a live map, party and enemy HP on the lower screen
@@ -74,6 +75,8 @@ the gamepad that was last used in the launcher, so switch it on before you press
 F11 or Alt+Enter switches full screen, and Esc leaves it. Close the window to end the game.
 
 **Saves** imports and exports `.gci` files, the format Dolphin uses, and can go back to the last versions of each slot.
+Choose a slot and then **Edit** to change weapons, the power of the Fell Arms, armor, accessories, items, Gald, Grade, affection and cooking. Close the game first. The save as it was becomes an older version of the slot.
+Items of the story and story progress can't be edited, because that could break a save.
  Settings and saves are in `C:\tw\user`. Leave the disc 2 ISO where it is, the game reads it from there.
 
 ## HD textures
@@ -148,6 +151,9 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
 - **PC:** story scenes, towns, the overworld, battles, saving and the change to disc 2, in short sessions.
   Nobody has played it from start to finish yet.
 - **Android:** it builds, and the launcher passes its tests on a PC. It has been played on an AYN Odin 2 Portal and an AYN Thor (8 Gen 2), but not from start to finish.
+- **Stutter:** on an Odin 2 Portal with the discs on an SD card, a log showed no stops for new shaders any more, which Android now
+  builds in the background. The change for slow storage was measured on a PC with a slowed-down disc: entering a place went from
+  nine short stops to none caused by the disc. On the Odin it was only judged by eye.
 - **Building on the device:** the app's steps, with the same compiler version, build the whole game on a PC (9 minutes).
   It took about 15 minutes on an Odin 2 Portal and under 20 on an AYN Thor.
 - **Not tested:** other regions (they won't work), Linux and macOS (the build script is for Windows).

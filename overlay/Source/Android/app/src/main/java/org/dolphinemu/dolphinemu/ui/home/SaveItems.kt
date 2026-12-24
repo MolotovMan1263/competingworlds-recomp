@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package org.dolphinemu.dolphinemu.ui.home
+
+import java.nio.ByteBuffer
+
+/** One of the places where a character wears something. */
+enum class GearSlot(val title: String, val kind: String) {
+    ARMOR("Armor", "Armor"), HEAD("Head", "Head"), ARMS("Arms", "Arms"),
+    FIRST("Accessory 1", "Accessory"), SECOND("Accessory 2", "Accessory")
+}
+
+/**
+ * The rest of a .gci save: gear, the bag, money, Grade, affection and cooking. [SaveWeapons] has the weapons.
+ * Works on bytes and never touches the disk. recomp/items.py does the same for the PC launcher.
+ */
+object SaveItems {
+    /**
+     * [stats] are slash, thrust, defense, accuracy, evasion, intelligence, luck, and how far it leans towards
+     * Strike (above 0) or Technical artes.
+     */
+    class Gear(val item: Int, private val mask: Int, val name: String, val stats: List<Int>) {
+        fun fits(who: Int) = mask shr (if (who == 8) 5 else who) and 1 != 0
+
+        /** What it does to the stats, in a few words. */
+        val about: String by lazy {
+            val parts = STATS.indices.filter { stats[it] != 0 }.map { "%+d %s".format(stats[it], STATS[it]) }
+            (parts + listOfNotNull(percent[item]?.let { "+${it.share}% ${it.base.title}" })).joinToString(", ")
+        }
+    }
+
+    class Thing(val item: Int, val name: String)
+
+    /** A stat that some accessories raise by a percentage: where it is, what that changes, and what 100% would be. */
+    private enum class Base(val title: String, val source: Int, val places: List<Int>, val whole: Int) {
+        ATTACK("attack", 0x2A, listOf(0x3A, 0x3C, 0x3E), 1000), DEFENSE("defense", 0x2C, listOf(0x40), 1000),
+        HP("max HP", 0x26, listOf(0x36), 100), TP("max TP", 0x28, listOf(0x38), 100),
+        LUCK("luck", 0x2E, listOf(0x42), 1000), ACCURACY("accuracy", 0x30, listOf(0x44), 1000),
+        EVASION("evasion", 0x32, listOf(0x46), 1000), INTELLIGENCE("intelligence", 0x34, listOf(0x48), 1000)
+    }
+
+    private class Percent(val base: Base, val share: Int)
+
+    private val STATS = listOf("slash", "thrust", "defense", "accuracy", "evasion", "intelligence", "luck")
+    private val percent = mapOf(
+        398 to Percent(Base.DEFENSE, 5), 399 to Percent(Base.DEFENSE, 15), 418 to Percent(Base.ATTACK, 10),
+        419 to Percent(Base.DEFENSE, 10), 454 to Percent(Base.HP, 30), 455 to Percent(Base.TP, 30)
+    )
+
+    // Strong, Tough, Sharp-eyed, Dodge, Vitality, Spirit, Lucky and Magical.
+    private val exSkills = mapOf(
+        1 to Percent(Base.ATTACK, 5), 2 to Percent(Base.DEFENSE, 5), 4 to Percent(Base.ACCURACY, 10), 5 to Percent(Base.EVASION, 5),
+        7 to Percent(Base.HP, 5), 10 to Percent(Base.TP, 5), 19 to Percent(Base.LUCK, 10), 23 to Percent(Base.INTELLIGENCE, 5)
+    )
+
+    // The game's own item number, who can wear it (one bit each, Lloyd's is 1, and Kratos shares Zelos's), the name,
+    // and then the stats as far as they aren't 0.
+    private val gear: Map<String, List<Gear>> = mapOf(
+        "Armor" to """
+274 21 Soft Leather 0 0 10|275 21 Chain Mail 0 0 15|276 21 Ring Mail 0 0 20|277 21 Iron Mail 0 0 25|278 21 Splint Mail 0 0 30|
+279 21 Breastplate 0 0 34|280 21 Battlesuit 0 0 38|281 21 Silver Mail 0 0 42|282 21 Mythril Armor 0 0 46|283 21 Rune Mail 0 0 50 0 0 10|
+284 20 Brunnhilde 0 0 50|285 21 Reflect 0 0 56|286 21 Rare Plate 0 0 60|287 20 Dragon Mail 0 0 65|288 20 Golden Armor 0 0 70|
+289 1 Star Mail 0 0 65|290 1 Mumbane 0 0 70|291 42 Leather Guard 0 0 9|292 42 Fine Guard 0 0 13|293 42 Iron Guard 0 0 20|
+294 42 Elven Protector 0 0 30 0 20|295 42 Lunar Guard 0 0 23 0 0 0 20|296 42 Rune Guard 0 0 48 0 0 10|297 40 Star Guard 0 0 62|
+298 40 Prism Guard 0 0 66|299 2 Mana Protector 0 0 62|300 2 Elemental Guard 0 0 66|301 84 Cloak 0 0 8|302 84 White Cloak 0 0 11|
+303 84 Amber Cloak 0 0 21|304 84 Silk Cloak 0 0 33 0 0 0 5|305 84 Rune Cloak 0 0 48 0 0 10|306 84 Holy Cloak 0 0 45|
+307 84 Mythril Mesh 0 0 42|308 4 Star Cloak 0 0 60|309 80 Phoenix Cloak 0 0 54|310 80 Mortality Cloak 0 0 60|311 18 Robe 0 0 10|
+312 18 Feather Robe 0 0 14|313 18 Misty Robe 0 0 23 0 20|314 18 Witch's Robe 0 0 29|315 18 Silk Robe 0 0 36 0 0 0 5|
+316 18 Rune Robe 0 0 44 0 0 10|317 8 Holy Robe 0 0 49|318 8 Spirit Robe 0 0 60|319 10 Shaman Dress 0 0 54|320 10 Kannazuki 0 0 60|
+460 21 Hard Leather 0 0 13|461 21 Lamellar Leather 0 0 22|462 42 Silver Guard 0 0 40|463 42 Rare Guard 0 0 56|
+464 4 Mage Cloak 0 0 17 0 0 3|465 4 Druid Cloak 0 0 28|466 4 Warlock Garb 0 0 54|467 80 Battle Cloak 0 0 39 10 10|
+468 18 White Robe 0 0 20|469 10 Yayoi 0 0 21|470 10 Minazuki 0 0 40|471 10 Nagazuki 0 0 49|485 42 Mythril Guard 0 0 46|
+486 42 Solar Guard 0 0 50|487 4 Elder Cloak 0 0 39|488 8 Moon Robe 0 0 21|489 8 Ancient Robe 0 0 40|490 8 Heavenly Robe 0 0 54
+""",
+        "Head" to """
+321 21 Leather Helm 0 0 4|322 21 Iron Helm 0 0 6|323 21 Armet Helm 0 0 10|324 21 Cross Helm 0 0 14|325 21 Duel Helm 0 0 17|
+326 21 Rune Helm 0 0 20 0 0 10|327 20 Sigurd 0 0 24|328 21 Rare Helm 0 0 24|329 21 Star Helm 0 0 26|330 21 Golden Helm 0 0 30|
+332 5a Ribbon 0 0 4|333 5a Blue Ribbon 0 0 10|334 5a Striped Ribbon 0 0 14|335 5a Tartan Ribbon 0 0 17|336 5a Pretty Ribbon 0 0 20|
+337 5a Hairpin 0 0 24|338 5a Maid's Hairband 0 0 26|339 5a Magical Ribbon 0 0 28|340 a5 Beret 0 0 3 0 0 1|341 a5 Cleric's Hat 0 0 8 0 0 2|
+342 a5 Straw Hat 0 0 10 0 0 3|343 a5 Pointed Hat 0 0 13 0 0 4|344 a5 Rune Hat 0 0 15 0 0 10|345 a5 Headband 0 0 18 10 10 5|
+346 a5 Star Cap 0 0 20 0 0 10|347 a5 Aifread's Hat 0 0 21 0 0 12|348 5a Circlet 0 0 3 0 0 1|349 5a Silver Circlet 0 0 9 0 0 2|
+350 5a Gold Circlet 0 0 5 0 0 4|351 5a Mythril Circlet 0 0 11 0 0 8|352 5a Rune Circlet 0 0 13 0 0 10|353 5a Holy Circlet 0 18 12 0 0 9|
+354 5a Star Circlet 0 0 20 0 0 14|355 5a Elemental Circlet 0 0 25 0 0 15
+""",
+        "Arms" to """
+356 20 Lid Shield 0 0 5|357 20 Wooden Shield 0 0 8|358 20 Omega Shield 0 0 15|359 20 Mythril Shield 0 0 28|
+360 20 Rune Shield 0 0 30 0 0 10|361 20 Red Shield 0 0 21|362 20 Rare Shield 0 0 33|363 20 Arredoval 0 0 30|364 20 Star Shield 0 0 35|
+365 20 Beam Shield 0 0 25|366 20 Blue Shield 0 0 30 0 30|367 61 Leather Glove 0 0 3|368 61 Iron Gauntlet 0 0 6|
+369 61 Claw Gauntlet 50 50 10|370 61 Mythril Gauntlet 0 0 13|371 61 Rune Gauntlet 0 0 15 0 0 10|372 5a Penguinist Gloves 0 0 3|
+373 61 Rare Gauntlet 0 0 18|374 61 Star Gauntlet 0 0 20|375 61 Hyper Gauntlet 0 0 21 10|376 9e Bracelet 0 0 2|377 9e Iron Bracelet 0 0 4|
+378 9e Mythril Bracelet 0 0 10|379 9e Lapis Bracelet 0 0 7 0 0 0 5|380 9e Star Bracelet 0 0 13|381 9e Angel Bracelet 0 0 8 0 0 0 3|
+382 9e Draupnir 0 0 12|383 9e Shield Ring 0 0 14|384 5a Gloves 0 0 1|385 5a Kitchen Mittens 0 0 3|386 5a Pretty Mittens 0 0 5|
+387 5a Bridal Gloves 0 0 6 0 0 0 10|388 5a Silk Gloves 0 0 8|389 5a Cute Mittens 0 0 9|390 5a Lovely Mittens 0 0 10|
+391 5a Katz Mittens 0 0 11
+""",
+        "Accessory" to """
+392 ff Poison Charm|393 ff Drain Charm|394 ff Stone Charm|395 ff Paralysis Charm|396 ff Stun Charm|397 ff Amulet|398 ff Talisman|
+399 ff Blue Talisman|400 ff Manji Seal 0 0 0 15|401 ff Stun Bracelet|402 ff Heal Bracelet|403 ff Spirit Bangle|404 ff Yasakani Jewel|
+405 ff Yata Mirror|406 ff Emerald Ring|407 ff Faerie Ring|408 ff Protect Ring|409 ff Force Ring|410 ff Resist Ring|411 ff Reflect Ring|
+412 ff Holy Ring|413 ff Spirit Ring|414 ff Revive Ring|415 ff Attack Ring|416 ff Defense Ring|417 ff Magic Ring|418 ff Warrior Symbol|
+419 ff Guardian Symbol|420 ff Rabbit's Foot 0 0 0 0 0 0 30|421 ff Holy Symbol|422 ff Spirit Symbol|423 ff Dark Seal|424 ff Demon's Seal|
+425 ff Extreme Symbol 200 200 0 0 -99|426 ff Mystic Symbol|427 ff Krona Symbol|428 ff Attack Symbol|429 ff Cape 0 0 1 0 1|
+430 ff Leather Cape 0 0 3 0 3|431 ff Thief's Cape 0 0 6 0 10|432 ff Elven Cape 0 0 7 0 15 5|433 ff Aqua Cape 0 0 8 0 5|
+434 ff Flare Cape 0 0 8 0 5|435 ff Thunder Cape 0 0 8 0 5|436 ff Rune Cape 0 0 14 0 7 10|437 ff Boots 0 0 2|438 ff Leather Boots 0 0 4|
+439 ff Elven Boots 0 0 9|440 ff Water Spider 0 0 10|441 ff Heavy Boots 0 0 15|442 ff Rune Boots 0 0 15 0 0 10|443 ff Persian Boots|
+444 ff Jet Boots 0 0 15|445 ff Aquamarine 0 0 0 0 0 0 0 -1|446 ff Amethyst 0 0 0 0 0 0 0 1|447 ff Opal 0 0 0 0 0 0 0 -1|
+448 ff Garnet 0 0 0 0 0 0 0 1|449 ff Sapphire 0 0 20 0 0 0 0 -1|450 ff Diamond 20 20 20 20 20 20 20|451 ff Topaz 0 0 0 0 0 0 0 -1|
+452 ff Ruby 0 0 0 0 0 0 0 1|453 ff Sardonyx 0 0 0 0 0 0 0 1|454 ff Black Onyx 0 0 5|455 ff Moonstone 0 0 0 0 0 5|
+456 ff Magic Mist 0 0 0 0 10|457 ff Reverse Doll|458 ff Sephira|459 ff Blue Sephira|476 ff Strike Ring 0 0 0 0 0 0 0 2|
+477 ff Technical Ring 0 0 0 0 0 0 0 -2|481 1 Snow Hare 0 0 5 10 10 0 10|520 ff Turquoise
+"""
+    ).mapValues { (_, text) ->
+        text.trim().replace("\n", "").split("|").map { row ->
+            val (item, mask, name, numbers) = Regex("""(\d+) ([0-9a-f]+) (.+?)((?: -?\d+)*)""").matchEntire(row)!!.destructured
+            val stats = numbers.split(" ").filter { it.isNotEmpty() }.map { it.toInt() }
+            Gear(item.toInt(), mask.toInt(16), name, List(8) { stats.getOrElse(it) { 0 } })
+        }
+    }
+    private val all = gear.values.flatten().associateBy { it.item }
+
+    /** What the bag can hold besides gear. Items of the story are left out on purpose. */
+    val bag: Map<String, List<Thing>> = mapOf(
+        "Healing" to """
+1 Apple Gel|2 Lemon Gel|3 Orange Gel|4 Pineapple Gel|5 Melange Gel|6 Miracle Gel|7 Elixir|8 Energy Tablets|9 Spirit Bottle
+""",
+        "Battle and travel" to """
+10 Panacea Bottle|11 Life Bottle|12 Miracle Bottle|13 Anti-Magic Bottle|14 Flare Bottle|15 Flanoir Potion|16 Guard Bottle|
+17 Acuity Bottle|18 Syrup Bottle|19 Palma Potion|20 Shell Bottle|21 Mizuho Potion|22 Rune Bottle|23 Holy Bottle|24 Dark Bottle|
+37 Magic Lens|38 All-Divide|39 Hourglass
+""",
+        "Herbs" to """
+25 Savory|26 Sage|27 Lavender|28 Bellebane|29 Rosemary|30 Saffron|31 Red Savory|32 Red Sage|33 Red Lavender|34 Red Bellebane|
+35 Red Rosemary|36 Red Saffron
+""",
+        "EX Gems" to """
+40 EX Gem Lv1|41 EX Gem Lv2|42 EX Gem Lv3|43 EX Gem Lv4|491 Memory Gem|496 EX Gem Max
+""",
+        "Quartz" to """
+44 Aqua Quartz|45 Green Quartz|46 Red Quartz|47 Yellow Quartz|48 Blue Quartz|49 Purple Quartz|50 Black Quartz|51 White Quartz
+""",
+        "Materials" to """
+75 Metal Sphere|76 Magical Cloth|77 Mythril|78 Beast Fang|79 Brass|80 Beast Hide|81 White Silver|82 Black Silver|83 Mystic Herb|
+84 Mermaid's Tear|515 Pellets|516 Fine Pellets|517 Super Pellets|518 Rare Pellets
+""",
+        "Food" to """
+85 Pork|86 Beef|87 Chicken|88 Juicy Meat|89 Beef Strips|90 Snapper|91 Tuna|92 Cod|93 Squid|94 Shrimp|95 Octopus|96 Tomato|97 Bell Pepper|
+98 Cucumber|99 Cabbage|100 Lettuce|101 Mushroom|102 Potato|103 Onion|104 Radish|105 Carrot|106 Strawberry|107 Banana|108 Grapes|109 Apple|
+110 Lemon|111 Peach|112 Pear|113 Melon|114 Pineapple|115 Kirima|116 Amango|117 Rice|118 Barley Rice|119 Pasta|120 Panyan|121 Bread|
+122 Roll|123 Purple Satay|124 White Satay|125 Red Satay|126 Black Satay|127 Egg|128 Cheese|129 Milk|130 Seaweed|131 Kelp|132 Tofu|
+133 Konjac|134 Miso
+"""
+    ).mapValues { (_, text) ->
+        text.trim().replace("\n", "").split("|").map { Thing(it.substringBefore(" ").toInt(), it.substringAfter(" ")) }
+    }
+
+    const val MOST_GALD = 99_999_999
+    const val MOST_GRADE = 999_999
+    const val MOST_AFFECTION = 9999
+    const val RECIPES = 24
+    private const val MASTERED = 8
+    private const val SHOWN = 0x40 + 0x2040 // what the Load screen shows: +0x14 Gald, +0x98 a line for each character
+    private const val SAVE = 0x40 + 0x2200
+    private const val MEMBERS = SAVE + 0x2B8
+    private const val MEMBER_SIZE = 0x118
+    private const val WORN = 0x4C
+    private const val AFFECTION = 0x5A
+    private const val COOKING = 0xF4
+    private const val BALANCE = 0x24
+    private const val ITEMS = SAVE + 0xEAD
+    private const val ITEM_LIMIT = SAVE + 7712
+    private const val GRADE = SAVE + 7976
+
+    fun name(item: Int): String = all[item]?.name ?: if (item == 0) "Nothing" else "?"
+    fun about(item: Int): String = all[item]?.about.orEmpty()
+    fun choices(who: Int, slot: GearSlot): List<Gear> = gear.getValue(slot.kind).filter { it.fits(who) }
+    fun worn(save: ByteArray, who: Int, slot: GearSlot): Int = ByteBuffer.wrap(save).getShort(wornAt(who, slot)).toInt() and 0xFFFF
+
+    /** The old piece goes to the bag. The new one comes out of it, or out of nowhere. 0 takes it off. */
+    fun wear(save: ByteArray, who: Int, slot: GearSlot, item: Int): ByteArray = SaveWeapons.change(save) { data ->
+        require(item == 0 || choices(who, slot).any { it.item == item }) { "${SaveWeapons.people[who]} can't wear ${name(item)}." }
+        val old = worn(save, who, slot)
+        if (old == item) return@change
+        fun held(which: Int) = data.get(ITEMS + which).toInt() and 0xFF
+        if (item != 0 && held(item) > 0) data.put(ITEMS + item, (held(item) - 1).toByte())
+        if (old in all && held(old) < limit(save)) data.put(ITEMS + old, (held(old) + 1).toByte())
+        val member = MEMBERS + who * MEMBER_SIZE
+        data.putShort(wornAt(who, slot), item.toShort())
+        val lean = (all[item]?.stats?.get(7) ?: 0) - (all[old]?.stats?.get(7) ?: 0)
+        data.put(member + BALANCE, (data.get(member + BALANCE) + lean).toByte())
+        refresh(data, who)
+    }
+
+    /** Works out the finished stats from scratch, in the same order and with the same limits as the game. */
+    fun refresh(data: ByteBuffer, who: Int) {
+        val member = MEMBERS + who * MEMBER_SIZE
+        fun own(place: Int) = data.getShort(member + place).toInt()
+        data.putShort(member + 0x26, minOf(own(0x26), 9999).toShort()).putShort(member + 0x28, minOf(own(0x28), 999).toShort())
+        val stats = mutableMapOf(0x36 to own(0x26), 0x38 to own(0x28))
+        for (base in Base.entries) if (base.whole == 1000) for (place in base.places) stats[place] = own(base.source) / 10
+        fun add(place: Int, value: Int) {
+            val most = when (place) { 0x36 -> 9999; in 0x3A..0x40 -> 3000; else -> 999 }
+            stats[place] = minOf(stats.getValue(place) + value, most)
+        }
+        fun add(bonus: Percent) {
+            val base = bonus.base
+            for (place in base.places) add(place, (own(base.source) * bonus.share + base.whole / 2) / base.whole)
+        }
+        for (slot in 0 until 6) {
+            val item = own(0x4A + slot * 2) and 0xFFFF
+            val adds = all[item]?.stats ?: SaveWeapons.stats(item)
+            SaveWeapons.statsAt.forEachIndexed { i, place -> add(place, adds[i]) }
+            percent[item]?.let { add(it) }
+        }
+        for (i in 0 until 4) exSkills[data.get(member + 0xEE + i).toInt() and 0xFF]?.let { add(it) }
+        for ((place, value) in stats) data.putShort(member + place, value.toShort())
+        for ((now, most) in listOf(0x12 to 0x36, 0x14 to 0x38)) data.putShort(member + now, minOf(own(now), own(most)).toShort())
+        // The Load screen has its own copy of HP and TP.
+        val shown = SHOWN + 0x98 + who * 0x1C
+        if ((0 until 13).all { data.get(shown + it) == data.get(member + it) }) {
+            listOf(0x12, 0x36, 0x14, 0x38).forEachIndexed { i, place -> data.putShort(shown + 0xE + i * 2, own(place).toShort()) }
+        }
+    }
+
+    private fun wornAt(who: Int, slot: GearSlot) = MEMBERS + who * MEMBER_SIZE + WORN + slot.ordinal * 2
+
+    /** How many of each item fit in the bag: 20, or 30 with a bonus from the Grade Shop. */
+    fun limit(save: ByteArray): Int = (save[ITEM_LIMIT].toInt() and 0xFF).takeIf { it > 0 } ?: 20
+    fun count(save: ByteArray, item: Int): Int = save[ITEMS + item].toInt() and 0xFF
+    fun setCount(save: ByteArray, items: List<Int>, value: Int): ByteArray = SaveWeapons.change(save) { data ->
+        for (item in items) data.put(ITEMS + item, value.coerceIn(0, limit(save)).toByte())
+    }
+
+    fun gald(save: ByteArray): Int = ByteBuffer.wrap(save).getInt(SAVE)
+    fun setGald(save: ByteArray, value: Int): ByteArray = SaveWeapons.change(save) { data ->
+        for (at in listOf(SAVE, SHOWN + 0x14)) data.putInt(at, value.coerceIn(0, MOST_GALD))
+    }
+
+    /** In hundredths. */
+    fun grade(save: ByteArray): Int = ByteBuffer.wrap(save).getInt(GRADE)
+    fun setGrade(save: ByteArray, value: Int): ByteArray = SaveWeapons.change(save) { it.putInt(GRADE, value.coerceIn(0, MOST_GRADE)) }
+
+    /** How much this character likes Lloyd. Lloyd himself has none. */
+    fun affection(save: ByteArray, who: Int): Int = ByteBuffer.wrap(save).getShort(MEMBERS + who * MEMBER_SIZE + AFFECTION).toInt()
+    fun setAffection(save: ByteArray, who: Int, value: Int): ByteArray = SaveWeapons.change(save) {
+        require(who in 1..8) { "Lloyd has no affection." }
+        it.putShort(MEMBERS + who * MEMBER_SIZE + AFFECTION, value.coerceIn(0, MOST_AFFECTION).toShort())
+    }
+
+    fun mastered(save: ByteArray, who: Int): Int = (0 until RECIPES).count { save[MEMBERS + who * MEMBER_SIZE + COOKING + it] >= MASTERED }
+    fun master(save: ByteArray, people: Iterable<Int>): ByteArray = SaveWeapons.change(save) { data ->
+        for (who in people) for (i in 0 until RECIPES) data.put(MEMBERS + who * MEMBER_SIZE + COOKING + i, MASTERED.toByte())
+    }
+}

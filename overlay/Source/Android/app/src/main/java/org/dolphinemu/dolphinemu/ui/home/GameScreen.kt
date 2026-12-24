@@ -41,7 +41,7 @@ abstract class GameScreen(context: Context) : FrameLayout(context) {
 
     protected fun row(
         parent: LinearLayout, tag: String?, name: String, detail: String = "", end: String = "",
-        color: Int = HomeColors.WHITE, detailColor: Int = color, onClick: (() -> Unit)? = null
+        color: Int = HomeColors.WHITE, detailColor: Int = color, endWidth: Int = 74, onClick: (() -> Unit)? = null
     ) {
         val line = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -57,7 +57,7 @@ abstract class GameScreen(context: Context) : FrameLayout(context) {
         }
         if (end.isNotEmpty()) {
             val shade = if (color == HomeColors.WHITE) HomeColors.CYAN else color
-            line.addView(GameText(context, end, 23, shade).apply { atEnd = true }, LinearLayout.LayoutParams(px(74), height))
+            line.addView(GameText(context, end, 23, shade).apply { atEnd = true }, LinearLayout.LayoutParams(px(endWidth), height))
         }
         if (onClick != null) action(line, tag, onClick)
         line.contentDescription = listOf(name, detail, end).filter { it.isNotEmpty() }.joinToString(", ")

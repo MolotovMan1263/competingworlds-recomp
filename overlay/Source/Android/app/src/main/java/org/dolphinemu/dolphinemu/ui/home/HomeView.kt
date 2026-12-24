@@ -40,8 +40,17 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         fun rescanDiscs()
         fun setShowSpeed(shown: Boolean)
         fun setSkipIntro(skip: Boolean)
+        fun setBackgroundShaders(on: Boolean)
         fun openBackups()
         fun openSlot(slot: Int)
+        fun openGear() = Unit
+        fun openItems() = Unit
+        fun openGald() = Unit
+        fun openGrade() = Unit
+        fun openAffection() = Unit
+        fun openCooking() = Unit
+        fun openWeapon(who: Int) = Unit
+        fun setAwake(on: Boolean) = Unit
         fun screenChanged(open: HomeSection?) = Unit
         fun goBack()
         fun startBuild() = Unit
@@ -102,7 +111,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
     fun show(section: HomeSection?) {
         val from = open
         open = section
-        selectedSave = 0
+        selectedSave = if (from == HomeSection.EDIT) state.edit?.slot ?: 0 else 0
         background = BannerDrawable(art, section != null)
         menu.visibility = if (section == null) VISIBLE else GONE
         version.visibility = menu.visibility
@@ -120,7 +129,14 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
     /** Returns false when already on the home screen. */
     fun back(): Boolean {
         if (open == null) return false
-        show(if (open == HomeSection.TEXTURES) HomeSection.RESOLUTION else null)
+        show(
+            when (open) {
+                HomeSection.TEXTURES -> HomeSection.RESOLUTION
+                HomeSection.EDIT -> HomeSection.SAVES
+                HomeSection.WEAPONS -> HomeSection.EDIT
+                else -> null
+            }
+        )
         return true
     }
 
@@ -155,7 +171,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         val focused = findFocus()?.tag
         hint.color = if (warning != null) HomeColors.LABEL else HomeColors.CYAN
         hint.text = warning ?: when (HomeSection.entries.firstOrNull { it.name == focused }) {
-            HomeSection.SAVES -> "Look at, export and import saves."
+            HomeSection.SAVES -> "Look at, change, export and import saves."
             HomeSection.RESOLUTION -> "Make the picture sharper."
             HomeSection.CONTROLS -> "See and change the buttons."
             HomeSection.DISCS -> "Choose where your discs are."
@@ -180,6 +196,8 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
                 HomeSection.DISCS -> buildDiscs()
                 HomeSection.ADVANCED -> buildAdvanced()
                 HomeSection.TEXTURES -> buildTextures()
+                HomeSection.EDIT -> buildEdit()
+                HomeSection.WEAPONS -> buildWeapons()
             }
         }
         // Views can't take focus until they have a size.
@@ -227,7 +245,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         fun select(number: Int) {
             selectedSave = number
             val save = state.saves.firstOrNull { it.number == number }
-            saved.text = if (save == null) "Select to import a save" else "Select to export or import"
+            saved.text = if (save == null) "Select to import a save" else "Select to change or export"
             savedAt.text = save?.let { "Saved " + DateFormat.getMediumDateFormat(context).format(it.savedAt) } ?: ""
             summary.save = save
             fillParty(save)
@@ -286,6 +304,51 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
             })
         }
         party.addView(columns, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    }
+
+    private fun buildEdit() {
+        val now = state.edit
+        header(if (now == null) "Edit" else "Edit slot ${now.slot}")
+        if (now == null) {
+            info("This slot has no save, or it is damaged.")
+            return
+        }
+        val us = java.util.Locale.US
+        val body = window().apply { setPadding(px(18), px(8), px(18), px(8)) }
+        row(body, "weapons", "Weapons") { show(HomeSection.WEAPONS) }
+        row(body, "gear", "Gear") { actions.openGear() }
+        row(body, "items", "Items") { actions.openItems() }
+        row(body, "gald", "Gald", end = "%,d".format(us, now.gald), endWidth = 165) { actions.openGald() }
+        row(body, "grade", "Grade", end = "%,.2f".format(us, now.grade / 100.0), endWidth = 165) { actions.openGrade() }
+        row(body, "affection", "Affection") { actions.openAffection() }
+        row(body, "cooking", "Cooking", end = "${now.cooks} of 9 are masters", endWidth = 165) { actions.openCooking() }
+        screen.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = px(6) })
+        info("The save from before your changes is kept. You can go back to it under Advanced.")
+    }
+
+    private fun buildWeapons() {
+        val now = state.weapons
+        header(if (now == null) "Weapons" else "Weapons in slot ${now.slot}")
+        if (now == null) {
+            info("This slot has no save, or it is damaged.")
+            return
+        }
+        val body = LinearLayout(context).apply { clipChildren = false }
+        fun column() = window().apply { setPadding(px(18), px(10), px(18), px(10)) }
+        val columns = listOf(column(), column())
+        for ((who, name) in SaveWeapons.people.withIndex()) {
+            val item = now.items[who]
+            val power = if (SaveWeapons.choices(who).any { it.item == item && it.fell }) "  %,d".format(java.util.Locale.US, now.power[who]) else ""
+            row(columns[who / 5], "who$who", name, end = SaveWeapons.name(item) + power, endWidth = 165) { actions.openWeapon(who) }
+        }
+        row(columns[1], "awake", "Fell Arm power", end = if (now.awake) "On" else "After the quest", endWidth = 110) { actions.setAwake(!now.awake) }
+        body.addView(columns[0], LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        body.addView(columns[1], LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = px(6) })
+        screen.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = px(6) })
+        info(
+            if (now.awake) "Fell Arms add their power to attack. Turn this off again before Abyssion's quest."
+            else "Fell Arms add no attack until Abyssion's quest is done, or until you turn it on here."
+        )
     }
 
     private fun buildResolution() {
@@ -480,6 +543,9 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         }
         row(list, "intro", "Skip the intro", end = if (state.skipIntro) "On" else "Off") {
             actions.setSkipIntro(!state.skipIntro)
+        }
+        row(list, "shaders", "Build shaders in the background", end = if (state.backgroundShaders) "On" else "Off") {
+            actions.setBackgroundShaders(!state.backgroundShaders)
         }
         row(list, "buttons", "Buttons in the game", end = if (state.gameButtons) "Symbols" else "Original") {
             actions.setGameButtons(!state.gameButtons)

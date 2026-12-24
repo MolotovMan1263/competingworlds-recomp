@@ -27,10 +27,20 @@ index 0adc855..cafc82e 100644
  };
  
 diff --git a/src/runtime/dolphin_runtime.cpp b/src/runtime/dolphin_runtime.cpp
-index f9b5405..2de8dfc 100644
+index f9b5405..2306ac5 100644
 --- a/src/runtime/dolphin_runtime.cpp
 +++ b/src/runtime/dolphin_runtime.cpp
-@@ -17,6 +17,7 @@
+@@ -1,7 +1,9 @@
+ #include "moderngekko/runtime.hpp"
+ 
+ #include "AudioCommon/AudioCommon.h"
++#include "Common/CommonPaths.h"
+ #include "Common/Config/Config.h"
++#include "Common/FileUtil.h"
+ #include "Common/HookableEvent.h"
+ #include "Common/StringUtil.h"
+ #include "Core/Boot/Boot.h"
+@@ -17,6 +19,7 @@
  #include "Core/PowerPC/PowerPC.h"
  #include "Core/PowerPC/StaticRecomp/StaticRecompModuleSource.h"
  #include "Core/State.h"
@@ -38,7 +48,7 @@ index f9b5405..2de8dfc 100644
  #include "Core/System.h"
  #include "DolphinNoGUI/Platform.h"
  #include "InputCommon/ControllerInterface/Touch/InputOverrider.h"
-@@ -343,6 +344,11 @@ std::optional<RuntimeError> ApplyAutomationCommand(Runtime& runtime,
+@@ -343,6 +346,11 @@ std::optional<RuntimeError> ApplyAutomationCommand(Runtime& runtime,
      if (auto error = WriteAutomationMemory(command.address, command.data))
        return error;
      break;
@@ -50,7 +60,7 @@ index f9b5405..2de8dfc 100644
    case automation::CommandType::Stop:
      runtime.RequestStop();
      break;
-@@ -362,6 +368,7 @@ bool AutomationCommandNeedsReadyCore(automation::CommandType type)
+@@ -362,6 +370,7 @@ bool AutomationCommandNeedsReadyCore(automation::CommandType type)
    case automation::CommandType::Screenshot:
    case automation::CommandType::ReadMemory:
    case automation::CommandType::WriteMemory:
@@ -58,7 +68,7 @@ index f9b5405..2de8dfc 100644
    case automation::CommandType::PadFrames:
      return true;
    case automation::CommandType::Pad:
-@@ -554,7 +561,7 @@ RuntimeCreateResult Runtime::Create(RuntimeConfig config) {
+@@ -554,7 +563,7 @@ RuntimeCreateResult Runtime::Create(RuntimeConfig config) {
          RuntimeError{RuntimeErrorCode::AlreadyActive,
                       "only one ModernGekko runtime may be active per process"}};
  
@@ -67,7 +77,16 @@ index f9b5405..2de8dfc 100644
    if (!inspected)
      return {{}, RuntimeError{RuntimeErrorCode::InvalidGame, inspected.error}};
  
-@@ -687,7 +694,7 @@ RuntimeCreateResult Runtime::Create(RuntimeConfig config) {
+@@ -610,6 +619,8 @@ RuntimeCreateResult Runtime::Create(RuntimeConfig config) {
+   if (!s_external_ui_common) {
+     UICommon::SetUserDirectory(impl->config.user_directory.string());
+     UICommon::Init();
++    // Without this folder, every start has to build all shaders again.
++    File::CreateFullPath(File::GetUserPath(D_SHADERCACHE_IDX));
+     impl->ui_initialized = true;
+   }
+   Config::SetBase(Config::MAIN_FULLSCREEN, impl->config.fullscreen);
+@@ -687,7 +698,7 @@ RuntimeCreateResult Runtime::Create(RuntimeConfig config) {
    }
    Config::SetBase(Config::MAIN_AUDIO_BACKEND, impl->config.audio.backend);
    if (impl->config.audio.mute)
@@ -76,7 +95,7 @@ index f9b5405..2de8dfc 100644
    Config::SetBase(Config::MAIN_INPUT_BACKGROUND_INPUT,
                    impl->config.input.background_input);
  
-@@ -700,11 +707,14 @@ RuntimeCreateResult Runtime::Create(RuntimeConfig config) {
+@@ -700,11 +711,14 @@ RuntimeCreateResult Runtime::Create(RuntimeConfig config) {
      recomp_source = StaticRecompModuleSource::Attached(
          reinterpret_cast<const StaticRecompModuleDesc *>(
              impl->config.module.descriptor));
@@ -96,7 +115,7 @@ index f9b5405..2de8dfc 100644
    jit.SetStaticRecompModuleSource(std::move(recomp_source));
  
    s_runtime_active = true;
-@@ -755,20 +765,24 @@ RuntimeRunResult Runtime::Run() {
+@@ -755,20 +769,24 @@ RuntimeRunResult Runtime::Run() {
              RuntimeError{RuntimeErrorCode::InvalidState,
                           "runtime is already running"}};
  

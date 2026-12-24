@@ -94,15 +94,24 @@ void WidenSheets(const VertexLoaderBase* loader, OpcodeDecoder::Primitive primit
   {
     // The picture that breaks when a battle starts: single triangles, each with its part of a copy of
     // the whole screen.
-    if (!textured || !IsScreenCopy(texture) || unit.texImage0.width + 1 < WIDTH)
+    const auto& uv = decl.texcoords[0];
+    if (!textured || !IsScreenCopy(texture) || unit.texImage0.width + 1 < WIDTH || !uv.enable ||
+        uv.type != ComponentFormat::Float)
+    {
       return;
+    }
+    // The game spreads them over 640, but divides by the wide width to find their part of the picture.
+    const float wider = (right - left) / WIDTH;
     for (int i = 0; i < 3; ++i)
     {
-      u8* const at = vertices + i * decl.stride + decl.position.offset;
-      float x;
-      std::memcpy(&x, at, sizeof(x));
-      x = (left + (m[0] * x + m[3]) * (right - left) / WIDTH - m[3]) / m[0];
-      std::memcpy(at, &x, sizeof(x));
+      u8* const vertex = vertices + i * decl.stride;
+      float x, u;
+      std::memcpy(&x, vertex + decl.position.offset, sizeof(x));
+      std::memcpy(&u, vertex + uv.offset, sizeof(u));
+      x = (left + (m[0] * x + m[3]) * wider - m[3]) / m[0];
+      u *= wider;
+      std::memcpy(vertex + decl.position.offset, &x, sizeof(x));
+      std::memcpy(vertex + uv.offset, &u, sizeof(u));
     }
     return;
   }

@@ -23,6 +23,8 @@ import androidx.preference.PreferenceManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.dolphinemu.dolphinemu.NativeLibrary
 import org.dolphinemu.dolphinemu.activities.EmulationActivity
@@ -49,6 +51,11 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
     private val presenter = MainPresenter(this, this)
     private lateinit var home: HomeView
     private var saves = emptyList<SaveSlot>()
+    private var weapons: WeaponState? = null
+    private var edited: ByteArray? = null // the save that is open for changes
+    private val changing = Mutex() // one change to a save at a time
+    private var keptOld = false // whether the open slot was already backed up before a change
+    private val places = mutableMapOf<String, Int>() // the last choice in each list of the open slot, by title
     private var backups = emptyList<SaveBackup>()
     private val cardFolder get() = File(DirectoryInitialization.getUserDirectory(), "GC/USA/Card A")
     private val backupFolder get() = File(DirectoryInitialization.getUserDirectory(), "GC/Backups")
@@ -172,9 +179,16 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
         val old = backupFolder
         lifecycleScope.launch {
             saves = withContext(Dispatchers.IO) { SaveReader.read(card) }
+            readEdited(card, pickedSlot)
             backups = withContext(Dispatchers.IO) { SaveBackup.list(old) }
             refresh()
         }
+    }
+
+    private suspend fun readEdited(card: File, slot: Int) {
+        val save = withContext(Dispatchers.IO) { runCatching { SaveTransfer.find(card, slot)?.readBytes() }.getOrNull() }
+        edited = save?.takeIf(SaveWeapons::usable)
+        weapons = edited?.let { SaveWeapons.read(it, slot) }
     }
 
     private val code by lazy { DeviceBuild.get(this) }
@@ -192,6 +206,11 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
                 disc2 = findDisc(1)?.getPath(),
                 otherRegionFound = games().any { it.getGameId().startsWith("GQS") && it.getGameId() != GAME_ID },
                 saves = saves,
+                edit = edited?.let { save ->
+                    val cooks = SaveWeapons.people.indices.count { SaveItems.mastered(save, it) == SaveItems.RECIPES }
+                    EditState(pickedSlot, SaveItems.gald(save), SaveItems.grade(save), cooks)
+                },
+                weapons = weapons,
                 resolution = IntSetting.GFX_EFB_SCALE.int,
                 widescreen = BooleanSetting.SYMPHONIA_WIDESCREEN.boolean,
                 textures = textures.copy(on = BooleanSetting.GFX_HIRES_TEXTURES.boolean),
@@ -203,6 +222,7 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
                 touchButtons = BooleanSetting.MAIN_SHOW_INPUT_OVERLAY.boolean,
                 showSpeed = BooleanSetting.GFX_SHOW_SPEED.boolean,
                 skipIntro = BooleanSetting.SYMPHONIA_SKIP_INTRO.boolean,
+                backgroundShaders = IntSetting.GFX_SHADER_COMPILATION_MODE.int != 0,
                 backups = backups.size,
                 discArt = if (code.made("cursor.png") != null) GameArt.discArt(this) else null,
                 needsBuild = code.needed,
@@ -218,11 +238,11 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
 
     private fun readMapping(): Map<PadControl, String> {
         val pad = EmulatedController.getGcPad(0)
-        val vendor = Symbols.gamepad()?.vendorId
+        val byLetter = Symbols.gamepad()?.let { Symbols.byLetter(this, it.vendorId, it.productId) } == true
         return PadControl.entries.associateWith { control ->
             val group = pad.getGroup(control.group)
             control.inputs.map { MappingText.describe(group.getControl(it).getControlReference().getExpression()) }
-                .distinct().joinToString(" / ").let { Symbols.places(it, vendor) }
+                .distinct().joinToString(" / ").let { Symbols.places(it, byLetter) }
         }
     }
 
@@ -376,8 +396,40 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
     override fun goBack() = onBackPressedDispatcher.onBackPressed()
 
     override fun setSymbols(symbols: Symbols) {
+        val before = Symbols.chosen(this)
         Symbols.choose(this, symbols)
         refresh()
+        // Going through Auto asks again, for example after changing the handheld's controller style.
+        if (before == Symbols.AUTO) askLowest(again = true)
+    }
+
+    /** Has the player show where the buttons are, so that the symbols match the places. */
+    private fun askLowest(again: Boolean) {
+        val pad = Symbols.gamepad() ?: return
+        if (Symbols.chosen(this) == Symbols.AUTO) return
+        if (!again && Symbols.knowsLowest(this, pad.vendorId, pad.productId)) return
+        var pressed = 0
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Press the bottom button")
+            .setMessage("Of the four buttons A, B, X and Y, press the lowest one. Then every symbol matches its place.")
+            .setNegativeButton("Skip", null)
+            .setOnKeyListener { dialog, key, event ->
+                if (key !in KeyEvent.KEYCODE_BUTTON_A..KeyEvent.KEYCODE_BUTTON_Z) return@setOnKeyListener false
+                val lowest = key == KeyEvent.KEYCODE_BUTTON_A || key == KeyEvent.KEYCODE_BUTTON_B
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) pressed = key
+                // On release, so that it doesn't press something on the screen below.
+                if (event.action == KeyEvent.ACTION_UP && pressed == key) {
+                    if (lowest) {
+                        Symbols.setLowest(this, pad.vendorId, pad.productId, key == KeyEvent.KEYCODE_BUTTON_B)
+                        dialog.dismiss()
+                        refresh()
+                    } else {
+                        say("That isn't the bottom one. Try again.")
+                    }
+                }
+                true
+            }
+            .show()
     }
 
     override fun setGameButtons(on: Boolean) {
@@ -414,6 +466,9 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
 
     override fun setSkipIntro(skip: Boolean) =
         save { BooleanSetting.SYMPHONIA_SKIP_INTRO.setBoolean(NativeConfig.LAYER_BASE, skip) }
+
+    override fun setBackgroundShaders(on: Boolean) =
+        save { IntSetting.GFX_SHADER_COMPILATION_MODE.setInt(NativeConfig.LAYER_BASE, if (on) 3 else 0) }
 
     override fun openBackups() {
         val shown = backups
@@ -456,21 +511,223 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
 
     override fun openSlot(slot: Int) = whenReady {
         val current = saves.firstOrNull { it.number == slot }
-        val dialog = MaterialAlertDialogBuilder(this)
+        pickedSlot = slot
+        keptOld = false
+        places.clear()
+        val choices = listOf<Pair<String, () -> Unit>>(
+            "Edit" to ::openEdit,
+            "Export as a .gci file" to { openPicker { exportFile.launch(SaveTransfer.fileName(slot)) } },
+            "Import a .gci file here" to { openPicker { importFile.launch(arrayOf("*/*")) } }
+        ).drop(if (current == null) 2 else 0)
+        MaterialAlertDialogBuilder(this)
             .setTitle(if (current == null) "Slot $slot is empty" else "Slot $slot, play time ${current.playTime}")
-            .setMessage("Saves are copied as .gci files, which Dolphin on a PC or phone can use too.")
-            .setNeutralButton("Cancel", null)
-            .setNegativeButton("Import here") { _, _ ->
-                pickedSlot = slot
-                openPicker { importFile.launch(arrayOf("*/*")) }
+            .setItems(choices.map { it.first }.toTypedArray()) { _, chosen -> choices[chosen].second() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun openEdit() {
+        val card = cardFolder
+        val slot = pickedSlot
+        lifecycleScope.launch {
+            readEdited(card, slot)
+            refresh()
+            home.show(HomeSection.EDIT)
+        }
+    }
+
+    /** A list to choose from. [back] opens the list before this one again, and the B button does the same. */
+    private fun choose(title: String, names: List<String>, now: Int = -1, back: (() -> Unit)? = null, chosen: (Int) -> Unit) {
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(title)
+            .setNegativeButton(if (back == null) "Close" else "Back") { _, _ -> back?.invoke() }
+            .setOnCancelListener { back?.invoke() }
+        if (now < 0) {
+            dialog.setItems(names.toTypedArray()) { _, i ->
+                places[title] = i
+                chosen(i)
             }
-        if (current != null) {
-            dialog.setPositiveButton("Export") { _, _ ->
-                pickedSlot = slot
-                openPicker { exportFile.launch(SaveTransfer.fileName(slot)) }
+            // Opens where the player was, so that a long list doesn't start over after every change.
+            dialog.show().listView.setSelection(places[title] ?: 0)
+        } else {
+            dialog.setSingleChoiceItems(names.toTypedArray(), now) { shown, i ->
+                shown.dismiss()
+                chosen(i)
+            }
+            dialog.show()
+        }
+    }
+
+    /** Sets a number of the save, and then opens [after]. */
+    private fun chooseNumber(
+        title: String, now: Int, steps: List<Int>, after: () -> Unit = {}, set: (ByteArray, Int) -> ByteArray
+    ) {
+        val most = steps.last()
+        val names = steps.map(::number) + "Type a number"
+        choose("$title: ${number(now)}", names, steps.indexOf(now), after) { i ->
+            val step = steps.getOrNull(i)
+            if (step != null) changeSave(after) { set(it, step) }
+            else typeNumber(title, now, most, after) { value -> changeSave(after) { set(it, value) } }
+        }
+    }
+
+    private fun typeNumber(title: String, now: Int, most: Int, cancelled: () -> Unit = {}, done: (Int) -> Unit) {
+        val field = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(android.text.InputFilter.LengthFilter("$most".length))
+            setText("$now")
+            selectAll()
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("$title, from 0 to ${number(most)}")
+            .setView(field)
+            .setNegativeButton("Cancel") { _, _ -> cancelled() }
+            .setOnCancelListener { cancelled() }
+            .setPositiveButton("OK") { _, _ -> field.text.toString().toIntOrNull()?.let { done(minOf(it, most)) } ?: cancelled() }
+            .show()
+    }
+
+    private fun number(value: Int) = "%,d".format(java.util.Locale.US, value)
+
+    override fun openGear() {
+        val save = edited ?: return
+        val names = SaveWeapons.people.mapIndexed { who, name ->
+            val worn = GearSlot.entries.map { SaveItems.worn(save, who, it) }.filter { it != 0 }
+            "$name: ${worn.joinToString(", ") { SaveItems.name(it) }.ifEmpty { "Nothing" }}"
+        }
+        choose("Gear", names) { openGear(it) }
+    }
+
+    private fun openGear(who: Int) {
+        val save = edited ?: return
+        val names = GearSlot.entries.map { "${it.title}: ${SaveItems.name(SaveItems.worn(save, who, it))}" }
+        choose(SaveWeapons.people[who], names, back = ::openGear) { openGear(who, GearSlot.entries[it]) }
+    }
+
+    private fun openGear(who: Int, slot: GearSlot) {
+        val save = edited ?: return
+        val choices = SaveItems.choices(who, slot)
+        val names = listOf("Nothing") + choices.map { if (it.about.isEmpty()) it.name else "${it.name}: ${it.about}" }
+        val now = choices.indexOfFirst { it.item == SaveItems.worn(save, who, slot) } + 1
+        choose("${SaveWeapons.people[who]}, ${slot.title.lowercase()}", names, now, { openGear(who) }) { i ->
+            changeSave({ openGear(who) }) { SaveItems.wear(it, who, slot, choices.getOrNull(i - 1)?.item ?: 0) }
+        }
+    }
+
+    override fun openItems() {
+        val save = edited ?: return
+        val kinds = SaveItems.bag.entries.toList()
+        val names = kinds.map { (kind, things) -> "$kind: ${things.count { SaveItems.count(save, it.item) > 0 }} of ${things.size} kinds" }
+        choose("Items", names) { openItems(kinds[it].key) }
+    }
+
+    private fun openItems(kind: String) {
+        val save = edited ?: return
+        val things = SaveItems.bag.getValue(kind)
+        val most = SaveItems.limit(save)
+        val names = listOf("All of these: $most each") + things.map { "${it.name}: ${SaveItems.count(save, it.item)}" }
+        val again = { openItems(kind) }
+        choose(kind, names, back = ::openItems) { i ->
+            val thing = things.getOrNull(i - 1)
+            if (thing == null) {
+                changeSave(again) { SaveItems.setCount(it, things.map { one -> one.item }, most) }
+            } else {
+                val steps = (listOf(0, 1, 5, 10, 15) + most).distinct().sorted()
+                chooseNumber(thing.name, SaveItems.count(save, thing.item), steps, again) { it, value ->
+                    SaveItems.setCount(it, listOf(thing.item), value)
+                }
             }
         }
-        dialog.show()
+    }
+
+    override fun openGald() {
+        val save = edited ?: return
+        val steps = listOf(0, 1000, 10_000, 100_000, 1_000_000, 10_000_000, SaveItems.MOST_GALD)
+        chooseNumber("Gald", SaveItems.gald(save), steps, set = SaveItems::setGald)
+    }
+
+    override fun openGrade() {
+        val save = edited ?: return
+        val steps = listOf(0, 100, 500, 1000, 2500, 5000, SaveItems.MOST_GRADE / 100)
+        chooseNumber("Grade", SaveItems.grade(save) / 100, steps) { it, value -> SaveItems.setGrade(it, value * 100) }
+    }
+
+    override fun openAffection() {
+        val save = edited ?: return
+        val people = SaveWeapons.people.drop(1)
+        choose("Affection for Lloyd", people.mapIndexed { i, name -> "$name: ${number(SaveItems.affection(save, i + 1))}" }) { i ->
+            val steps = listOf(0, 100, 250, 500, 750, 1000, 1500, 2000, SaveItems.MOST_AFFECTION)
+            chooseNumber("${people[i]}'s affection", SaveItems.affection(save, i + 1), steps, ::openAffection) { it, value ->
+                SaveItems.setAffection(it, i + 1, value)
+            }
+        }
+    }
+
+    override fun openCooking() {
+        val save = edited ?: return
+        val people = SaveWeapons.people
+        val names = listOf("Everyone") + people.mapIndexed { who, name -> "$name: ${SaveItems.mastered(save, who)} of ${SaveItems.RECIPES}" }
+        choose("Master every recipe for", names) { i ->
+            changeSave(::openCooking) { SaveItems.master(it, if (i == 0) people.indices else listOf(i - 1)) }
+        }
+    }
+
+    override fun openWeapon(who: Int) {
+        val now = weapons ?: return
+        val choices = SaveWeapons.choices(who)
+        val power = "%,d".format(java.util.Locale.US, now.power[who])
+        MaterialAlertDialogBuilder(this)
+            .setTitle(SaveWeapons.people[who])
+            .setSingleChoiceItems(
+                choices.map { if (it.fell) "${it.name}, Fell Arm, power $power" else "${it.name}, attack ${it.attack}" }.toTypedArray(),
+                choices.indexOfFirst { it.item == now.items[who] }
+            ) { dialog, chosen ->
+                dialog.dismiss()
+                changeSave { SaveWeapons.equip(it, who, choices[chosen].item) }
+            }
+            .setNeutralButton("Fell Arm power") { _, _ -> choosePower(who, now.power[who]) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    /** Normally 1 for each enemy that the character defeats. */
+    private fun choosePower(who: Int, now: Int) {
+        val steps = listOf(0, 100, 250, 500, 1000, 1500, 2000, 3000, SaveWeapons.MOST_POWER)
+        val names = steps.map { "%,d".format(java.util.Locale.US, it) } + "Type a number"
+        MaterialAlertDialogBuilder(this)
+            .setTitle("${SaveWeapons.people[who]}'s Fell Arm power")
+            .setSingleChoiceItems(names.toTypedArray(), steps.indexOf(now)) { dialog, chosen ->
+                dialog.dismiss()
+                val step = steps.getOrNull(chosen)
+                if (step != null) changeSave { SaveWeapons.setPower(it, who, step) }
+                else typeNumber("Power", now, SaveWeapons.MOST_POWER) { value -> changeSave { SaveWeapons.setPower(it, who, value) } }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    override fun setAwake(on: Boolean) = changeSave { SaveWeapons.setAwake(it, on) }
+
+    /** Only the first change of a visit makes a backup, so that a dozen don't push out the rest. */
+    private fun changeSave(after: () -> Unit = {}, change: (ByteArray) -> ByteArray) {
+        // The running game would write its own copy of the memory card over it.
+        if (NativeLibrary.IsRunning()) {
+            say("Exit the game first. It would overwrite your changes.")
+            return
+        }
+        val card = cardFolder
+        val old = backupFolder
+        val slot = pickedSlot
+        lifecycleScope.launch {
+            changing.withLock {
+                val keep = !keptOld
+                withContext(Dispatchers.IO) { runCatching { SaveTransfer.change(slot, card, old, keep, change) } }
+                    .onSuccess { if (it) keptOld = true }
+                    .onFailure { say("Couldn't change it: ${it.message}") }
+            }
+            readEdited(card, slot)
+            loadSaves()
+            if (!isFinishing) after()
+        }
     }
 
     private fun openPicker(open: () -> Unit) {
@@ -555,6 +812,7 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
 
     override fun screenChanged(open: HomeSection?) {
         leaveScreen.isEnabled = open != null && singleScreen == null
+        if (open == HomeSection.CONTROLS) askLowest(again = false)
     }
 
 

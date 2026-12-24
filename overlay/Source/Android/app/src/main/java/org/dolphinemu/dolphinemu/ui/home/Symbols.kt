@@ -85,11 +85,25 @@ enum class Symbols(val title: String) {
         private val SWAPPED = mapOf("A" to "B", "B" to "A", "X" to "Y", "Y" to "X")
 
         /**
-         * Android's button names stand for places: A is the lowest one. AYN's built-in gamepads go by the letters
-         * printed on them instead, where B is the lowest. This turns a [MappingText] of theirs into places.
+         * Android's button names stand for places: A is the lowest one. Some gamepads go by the letters printed on
+         * them instead, where B is the lowest. This turns a [MappingText] of theirs into places.
          */
-        fun places(text: String, vendor: Int?) =
-            if (vendor == AYN) text.split(" / ").joinToString(" / ") { SWAPPED[it] ?: it } else text
+        fun places(text: String, byLetter: Boolean) =
+            if (byLetter) text.split(" / ").joinToString(" / ") { SWAPPED[it] ?: it } else text
+
+        // Handhelds have a setting for this and pretend to be other gamepads, so only the player can tell.
+        private fun lowestKey(vendor: Int, product: Int) = "symphonia_lowest_%04x_%04x".format(vendor, product)
+
+        /** Whether the player has shown which button is the lowest on this kind of gamepad. */
+        fun knowsLowest(context: Context, vendor: Int, product: Int) =
+            PreferenceManager.getDefaultSharedPreferences(context).contains(lowestKey(vendor, product))
+
+        fun setLowest(context: Context, vendor: Int, product: Int, isB: Boolean) =
+            PreferenceManager.getDefaultSharedPreferences(context).edit().putBoolean(lowestKey(vendor, product), isB).apply()
+
+        /** Whether B is the lowest button. A guess until the player has shown it. */
+        fun byLetter(context: Context, vendor: Int, product: Int) =
+            PreferenceManager.getDefaultSharedPreferences(context).getBoolean(lowestKey(vendor, product), vendor == AYN)
 
         fun shown(context: Context) = shown(chosen(context), gamepad())
 
