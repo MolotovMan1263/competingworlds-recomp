@@ -706,7 +706,7 @@ index 5682b2f..bdee461 100644
  
  buildscript {
 diff --git a/Source/Android/jni/AchievementAdapter.cpp b/Source/Android/jni/AchievementAdapter.cpp
-index 40d6e8e..b1eec1f 100644
+index 40d6e8e..bffd254 100644
 --- a/Source/Android/jni/AchievementAdapter.cpp
 +++ b/Source/Android/jni/AchievementAdapter.cpp
 @@ -10,6 +10,7 @@
@@ -717,27 +717,34 @@ index 40d6e8e..b1eec1f 100644
  extern "C" {
  
  JNIEXPORT void JNICALL
-@@ -56,3 +57,24 @@ Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_shutdown
+@@ -56,3 +57,31 @@ Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_shutdown
  }
  
  }  // extern "C"
 +#else
 +extern "C" {
-+JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_init(JNIEnv*, jclass)
++JNIEXPORT void JNICALL
++Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_init(JNIEnv*, jclass)
 +{
 +}
-+JNIEXPORT jboolean JNICALL Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_login(JNIEnv*, jclass, jstring)
-+{
-+  return JNI_FALSE;
-+}
-+JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_logout(JNIEnv*, jclass)
-+{
-+}
-+JNIEXPORT jboolean JNICALL Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_isHardcoreModeActive(JNIEnv*, jclass)
++JNIEXPORT jboolean JNICALL
++Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_login(JNIEnv*, jclass,
++                                                                              jstring)
 +{
 +  return JNI_FALSE;
 +}
-+JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_shutdown(JNIEnv*, jclass)
++JNIEXPORT void JNICALL
++Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_logout(JNIEnv*, jclass)
++{
++}
++JNIEXPORT jboolean JNICALL
++Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_isHardcoreModeActive(
++    JNIEnv*, jclass)
++{
++  return JNI_FALSE;
++}
++JNIEXPORT void JNICALL
++Java_org_dolphinemu_dolphinemu_features_settings_model_AchievementModel_shutdown(JNIEnv*, jclass)
 +{
 +}
 +}  // extern "C"
@@ -755,25 +762,28 @@ index a15eb5c..d57f424 100644
  
  target_link_libraries(main
 diff --git a/Source/Android/jni/MainAndroid.cpp b/Source/Android/jni/MainAndroid.cpp
-index a5048e0..402a6c5 100644
+index a5048e0..62a5065 100644
 --- a/Source/Android/jni/MainAndroid.cpp
 +++ b/Source/Android/jni/MainAndroid.cpp
-@@ -13,6 +13,7 @@
- #include <vector>
- 
+@@ -15,6 +15,7 @@
  #include <EGL/egl.h>
-+#include <dlfcn.h>
  #include <android/log.h>
  #include <android/native_window_jni.h>
++#include <dlfcn.h>
  #include <fmt/format.h>
-@@ -33,6 +34,7 @@
- #include "Common/Version.h"
- #include "Common/WindowSystemInfo.h"
+ #include <jni.h>
  
-+#include "Core/Config/MainSettings.h"
- #include "Core/Achievements/AchievementManager.h"
+@@ -37,8 +38,9 @@
  #include "Core/Boot/Boot.h"
  #include "Core/Boot/BootManager.h"
+ #include "Core/CommonTitles.h"
+-#include "Core/ConfigLoaders/GameConfigLoader.h"
+ #include "Core/Config/ConfigManager.h"
++#include "Core/Config/MainSettings.h"
++#include "Core/ConfigLoaders/GameConfigLoader.h"
+ #include "Core/Core.h"
+ #include "Core/DolphinAnalytics.h"
+ #include "Core/HW/DVD/DVDInterface.h"
 @@ -47,11 +49,16 @@
  #include "Core/Host.h"
  #include "Core/PowerPC/JitInterface.h"
@@ -791,32 +801,33 @@ index a5048e0..402a6c5 100644
  #include "DiscIO/RiivolutionParser.h"
  #include "DiscIO/ScrubbedBlob.h"
  #include "DiscIO/Volume.h"
-@@ -61,6 +68,7 @@
+@@ -60,6 +67,7 @@
+ #include "UICommon/UICommon.h"
  
  #include "VideoCommon/OnScreenDisplay.h"
- #include "VideoCommon/Present.h"
 +#include "VideoCommon/PerformanceMetrics.h"
+ #include "VideoCommon/Present.h"
  #include "VideoCommon/VideoBackendBase.h"
  
- #include "jni/AndroidCommon/AndroidCommon.h"
-@@ -250,6 +258,92 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_PauseEmulati
+@@ -250,6 +258,94 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_PauseEmulati
                   override_achievement_restrictions);
  }
  
-+JNIEXPORT jint JNICALL
-+Java_org_dolphinemu_dolphinemu_NativeLibrary_GetSymphoniaBonuses(JNIEnv*, jclass)
++JNIEXPORT jint JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_GetSymphoniaBonuses(JNIEnv*,
++                                                                                        jclass)
 +{
 +  return Symphonia::GetBonuses(Core::System::GetInstance());
 +}
 +
-+JNIEXPORT jboolean JNICALL
-+Java_org_dolphinemu_dolphinemu_NativeLibrary_CanDoubleFrames(JNIEnv*, jclass)
++JNIEXPORT jboolean JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_CanDoubleFrames(JNIEnv*,
++                                                                                        jclass)
 +{
 +  return g_can_predict_pictures;
 +}
 +
-+JNIEXPORT jboolean JNICALL
-+Java_org_dolphinemu_dolphinemu_NativeLibrary_GiveSymphonia(JNIEnv*, jclass, jint gift)
++JNIEXPORT jboolean JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_GiveSymphonia(JNIEnv*,
++                                                                                      jclass,
++                                                                                      jint gift)
 +{
 +  return Symphonia::Give(Core::System::GetInstance(), static_cast<Symphonia::Gift>(gift));
 +}
@@ -827,8 +838,9 @@ index a5048e0..402a6c5 100644
 +  return Symphonia::SetAffection(Core::System::GetInstance(), static_cast<u32>(character), value);
 +}
 +
-+JNIEXPORT void JNICALL
-+Java_org_dolphinemu_dolphinemu_NativeLibrary_SetSymphoniaSpeed(JNIEnv*, jclass, jfloat speed)
++JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_SetSymphoniaSpeed(JNIEnv*,
++                                                                                      jclass,
++                                                                                      jfloat speed)
 +{
 +  Config::SetCurrent(Config::MAIN_EMULATION_SPEED, speed);
 +}
@@ -892,7 +904,7 @@ index a5048e0..402a6c5 100644
  JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_StopEmulation(JNIEnv*, jclass)
  {
    Core::Stop(Core::System::GetInstance());
-@@ -521,7 +615,9 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_Initialize(J
+@@ -521,7 +617,9 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_Initialize(J
    UICommon::Init();
    UICommon::InitControllers(WindowSystemInfo(WindowSystemType::Android, nullptr, nullptr, nullptr));
  
@@ -902,7 +914,7 @@ index a5048e0..402a6c5 100644
  }
  
  JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_ReportStartToAnalytics(JNIEnv*,
-@@ -546,8 +642,23 @@ static float GetRenderSurfaceScale(JNIEnv* env)
+@@ -546,8 +644,23 @@ static float GetRenderSurfaceScale(JNIEnv* env)
    return env->CallStaticFloatMethod(native_library_class, get_render_surface_scale_method);
  }
  
@@ -961,11 +973,22 @@ index f30654c..d75f90e 100644
    PowerPC/BreakPoints.cpp
    PowerPC/BreakPoints.h
 diff --git a/Source/Core/Core/Cheats/PatchEngine.cpp b/Source/Core/Core/Cheats/PatchEngine.cpp
-index 128301d..e228496 100644
+index 128301d..ac43109 100644
 --- a/Source/Core/Core/Cheats/PatchEngine.cpp
 +++ b/Source/Core/Core/Cheats/PatchEngine.cpp
-@@ -34,6 +34,7 @@
- #include "Core/Cheats/GeckoCodeConfig.h"
+@@ -26,14 +26,15 @@
+ #include "Core/Achievements/AchievementManager.h"
+ #include "Core/Cheats/ActionReplay.h"
+ #include "Core/Cheats/CheatCodes.h"
+-#include "Core/Config/SessionSettings.h"
++#include "Core/Cheats/GeckoCode.h"
++#include "Core/Cheats/GeckoCodeConfig.h"
+ #include "Core/Config/ConfigManager.h"
++#include "Core/Config/SessionSettings.h"
+ #include "Core/Core.h"
+ #include "Core/Debugger/PPCDebugInterface.h"
+-#include "Core/Cheats/GeckoCode.h"
+-#include "Core/Cheats/GeckoCodeConfig.h"
  #include "Core/PowerPC/MMU.h"
  #include "Core/PowerPC/PowerPC.h"
 +#include "Core/Symphonia.h"
@@ -1035,17 +1058,16 @@ index cddac14..1cdea45 100644
  const Info<bool> MAIN_SKIP_NKIT_WARNING{{System::Main, "Interface", "SkipNKitWarning"}, false};
  const Info<bool> MAIN_CONFIRM_ON_STOP{{System::Main, "Interface", "ConfirmStop"}, true};
 diff --git a/Source/Core/Core/Config/StaticRecompSettings.cpp b/Source/Core/Core/Config/StaticRecompSettings.cpp
-index 653deac..bebf37f 100644
+index 653deac..8f311dd 100644
 --- a/Source/Core/Core/Config/StaticRecompSettings.cpp
 +++ b/Source/Core/Core/Config/StaticRecompSettings.cpp
-@@ -8,4 +8,14 @@ const Info<bool> MAIN_STATICRECOMP_MODULE{{System::Main, "Core", "StaticRecompMo
+@@ -8,4 +8,13 @@ const Info<bool> MAIN_STATICRECOMP_MODULE{{System::Main, "Core", "StaticRecompMo
  const Info<u32> MAIN_STATICRECOMP_IDLE_PC{{System::Main, "Core", "StaticRecompIdlePC"}, 0};
  const Info<std::string> MAIN_STATICRECOMP_FALLBACK_RANGES{
      {System::Main, "Core", "StaticRecompFallbackRanges"}, ""};
 +const Info<bool> SYMPHONIA_WIDESCREEN{{System::Main, "Core", "SymphoniaWidescreen"}, true};
 +const Info<bool> SYMPHONIA_WORLD_60FPS{{System::Main, "Core", "SymphoniaWorld60fps"}, false};
-+const Info<bool> SYMPHONIA_FRAME_DOUBLING{{System::Main, "Core", "SymphoniaFrameDoubling"},
-+                                          false};
++const Info<bool> SYMPHONIA_FRAME_DOUBLING{{System::Main, "Core", "SymphoniaFrameDoubling"}, false};
 +const Info<std::string> SYMPHONIA_TEXTURES{{System::Main, "Core", "SymphoniaTextures"}, ""};
 +const Info<std::string> SYMPHONIA_BUTTONS{{System::Main, "Core", "SymphoniaButtons"}, ""};
 +const Info<bool> SYMPHONIA_BLUR{{System::Main, "Core", "SymphoniaBlur"}, true};
@@ -1054,10 +1076,10 @@ index 653deac..bebf37f 100644
 +const Info<int> SYMPHONIA_BONUSES{{System::Main, "Core", "SymphoniaBonuses"}, -1};
  }  // namespace Config
 diff --git a/Source/Core/Core/Config/StaticRecompSettings.h b/Source/Core/Core/Config/StaticRecompSettings.h
-index fbfccca..a0bf89b 100644
+index fbfccca..999b40d 100644
 --- a/Source/Core/Core/Config/StaticRecompSettings.h
 +++ b/Source/Core/Core/Config/StaticRecompSettings.h
-@@ -8,4 +8,18 @@ namespace Config
+@@ -8,4 +8,19 @@ namespace Config
  extern const Info<bool> MAIN_STATICRECOMP_MODULE;
  extern const Info<u32> MAIN_STATICRECOMP_IDLE_PC;
  extern const Info<std::string> MAIN_STATICRECOMP_FALLBACK_RANGES;
@@ -1066,9 +1088,10 @@ index fbfccca..a0bf89b 100644
 +extern const Info<bool> SYMPHONIA_FRAME_DOUBLING;
 +// Android: the folder of the chosen texture pack, as a content:// address
 +extern const Info<std::string> SYMPHONIA_TEXTURES;
-+// The buttons to show in the game's prompts: the kind of gamepad (playstation, xbox or nintendo), then what is used for
-+// A, B, X, Y, Z, L, R, Start, the stick, the C-stick and the D-pad, with spaces between them. Empty for the original ones.
-+// Example: "playstation S E W N R1 L2 R2 START LS RS DPAD". Anything else keeps the original picture.
++// The buttons to show in the game's prompts: the kind of gamepad (playstation, xbox or nintendo),
++// then what is used for A, B, X, Y, Z, L, R, Start, the stick, the C-stick and the D-pad, with
++// spaces between them. Empty for the original ones. Example: "playstation S E W N R1 L2 R2 START LS
++// RS DPAD". Anything else keeps the original picture.
 +extern const Info<std::string> SYMPHONIA_BUTTONS;
 +extern const Info<bool> SYMPHONIA_BLUR;
 +extern const Info<bool> SYMPHONIA_SKIP_INTRO;
@@ -1249,20 +1272,21 @@ index 7b40e43..6554d5f 100644
    std::unique_ptr<DiscIO::Volume> m_disc;
  
 diff --git a/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp b/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
-index 87cdcba..6968ed4 100644
+index 87cdcba..7a7368e 100644
 --- a/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
 +++ b/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
-@@ -3,6 +3,9 @@
- 
+@@ -4,14 +4,18 @@
  #include "Core/HW/GCMemcard/GCMemcardDirectory.h"
  
-+#include <map>
-+#include <ctime>
-+#include <array>
  #include <algorithm>
++#include <array>
  #include <chrono>
  #include <cstring>
-@@ -12,6 +15,7 @@
++#include <ctime>
++#include <map>
+ #include <mutex>
+ #include <string>
+ #include <string_view>
  #include <utility>
  #include <vector>
  
@@ -1308,7 +1332,7 @@ index 87cdcba..6968ed4 100644
    }
  
    m_dir1.FixChecksums();
-@@ -617,6 +625,49 @@ bool GCMemcardDirectory::SetUsedBlocks(int save_index)
+@@ -617,6 +625,50 @@ bool GCMemcardDirectory::SetUsedBlocks(int save_index)
    return true;
  }
  
@@ -1345,7 +1369,8 @@ index 87cdcba..6968ed4 100644
 +    return;
 +
 +  const std::time_t time = std::time(nullptr);
-+  const std::string copy = fmt::format("{}{}_{:%Y%m%d-%H%M%S}.gci", folder, name, *std::localtime(&time));
++  const std::string copy =
++      fmt::format("{}{}_{:%Y%m%d-%H%M%S}.gci", folder, name, *std::localtime(&time));
 +  if (!File::CopyRegularFile(path, copy))
 +  {
 +    WARN_LOG_FMT(EXPANSIONINTERFACE, "Failed to back up {} to {}", path, copy);
@@ -1358,7 +1383,7 @@ index 87cdcba..6968ed4 100644
  void GCMemcardDirectory::FlushToFile()
  {
    std::unique_lock l(m_write_mutex);
-@@ -656,7 +707,22 @@ void GCMemcardDirectory::FlushToFile()
+@@ -656,7 +708,22 @@ void GCMemcardDirectory::FlushToFile()
            }
            save.m_filename = default_save_name;
          }
@@ -1381,7 +1406,7 @@ index 87cdcba..6968ed4 100644
          if (gci)
          {
            gci.WriteBytes(&save.m_gci_header, Memcard::DENTRY_SIZE);
-@@ -669,15 +735,15 @@ void GCMemcardDirectory::FlushToFile()
+@@ -669,15 +736,15 @@ void GCMemcardDirectory::FlushToFile()
            }
            else
            {
@@ -1476,7 +1501,7 @@ index 49c278b..9db83a1 100644
    return CPUCore::JITARM64;
  #else
 diff --git a/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore.cpp b/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore.cpp
-index e3581cc..ef9e3a2 100644
+index e3581cc..a3482dc 100644
 --- a/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore.cpp
 +++ b/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore.cpp
 @@ -19,6 +19,15 @@
@@ -1522,26 +1547,40 @@ index e3581cc..ef9e3a2 100644
  #endif
    if (m_fallback_jit)
    {
-@@ -201,8 +218,7 @@ void StaticRecompCore::Init()
+@@ -201,23 +218,21 @@ void StaticRecompCore::Init()
  void StaticRecompCore::Shutdown()
  {
    g_static_recomp_core = nullptr;
 -  std::fprintf(stderr,
 -               "[staticrecomp] shutdown: native=%llu fallback=%llu native_exc=%llu hook_fb=%llu "
+-               "smc_failed=%u verifications=%llu reverify_events=%llu bursts=%llu cycles=%llu\n",
+-               (unsigned long long)m_native_dispatches, (unsigned long long)m_fallback_steps,
+-               (unsigned long long)m_native_exceptions,
+-               (unsigned long long)m_hook_fallback_instructions, m_failed_chunks,
+-               (unsigned long long)m_verifications, (unsigned long long)m_reverify_events,
+-               (unsigned long long)m_bursts, (unsigned long long)m_charged_cycles);
 +  RECOMP_LOG("[staticrecomp] shutdown: native=%llu fallback=%llu native_exc=%llu hook_fb=%llu "
-                "smc_failed=%u verifications=%llu reverify_events=%llu bursts=%llu cycles=%llu\n",
-                (unsigned long long)m_native_dispatches, (unsigned long long)m_fallback_steps,
-                (unsigned long long)m_native_exceptions,
-@@ -215,7 +231,7 @@ void StaticRecompCore::Shutdown()
++             "smc_failed=%u verifications=%llu reverify_events=%llu bursts=%llu cycles=%llu\n",
++             (unsigned long long)m_native_dispatches, (unsigned long long)m_fallback_steps,
++             (unsigned long long)m_native_exceptions,
++             (unsigned long long)m_hook_fallback_instructions, m_failed_chunks,
++             (unsigned long long)m_verifications, (unsigned long long)m_reverify_events,
++             (unsigned long long)m_bursts, (unsigned long long)m_charged_cycles);
+   std::vector<std::pair<u32, u64>> dispatch_samples(m_dispatch_samples.begin(),
+                                                     m_dispatch_samples.end());
+   std::sort(dispatch_samples.begin(), dispatch_samples.end(),
              [](const auto& left, const auto& right) { return left.second > right.second; });
    for (std::size_t i = 0; i < std::min<std::size_t>(dispatch_samples.size(), 16); ++i)
    {
 -    std::fprintf(stderr, "[staticrecomp] dispatch-site pc=%08x samples=%llu\n",
-+    RECOMP_LOG("[staticrecomp] dispatch-site pc=%08x samples=%llu\n",
-                  dispatch_samples[i].first,
-                  static_cast<unsigned long long>(dispatch_samples[i].second));
+-                 dispatch_samples[i].first,
+-                 static_cast<unsigned long long>(dispatch_samples[i].second));
++    RECOMP_LOG("[staticrecomp] dispatch-site pc=%08x samples=%llu\n", dispatch_samples[i].first,
++               static_cast<unsigned long long>(dispatch_samples[i].second));
    }
-@@ -258,6 +274,7 @@ void StaticRecompCore::LoadModule()
+   NOTICE_LOG_FMT(POWERPC,
+                  "StaticRecomp: shutdown. native_dispatches={} fallback_steps={} "
+@@ -258,6 +273,7 @@ void StaticRecompCore::LoadModule()
    {
      if (path.empty() || !File::Exists(path) || !m_library.Open(path.c_str()))
      {
@@ -1549,7 +1588,7 @@ index e3581cc..ef9e3a2 100644
        ERROR_LOG_FMT(POWERPC, "StaticRecomp: failed to open explicit module '{}'.", path);
        return;
      }
-@@ -267,6 +284,7 @@ void StaticRecompCore::LoadModule()
+@@ -267,6 +283,7 @@ void StaticRecompCore::LoadModule()
    }
  
    const auto reject = [&](const std::string& why) {
@@ -1557,28 +1596,43 @@ index e3581cc..ef9e3a2 100644
      ERROR_LOG_FMT(POWERPC, "StaticRecomp: rejecting module '{}': {}. Interpreter-only.", path, why);
      m_module = nullptr;
      if (m_library.IsOpen())
-@@ -339,7 +357,7 @@ void StaticRecompCore::LoadModule()
+@@ -339,8 +356,7 @@ void StaticRecompCore::LoadModule()
        ChunkContainsHostCall(i);
    }
  
 -  std::fprintf(stderr, "[staticrecomp] module loaded: %s entry=0x%08X\n", path.c_str(),
-+  RECOMP_LOG("[staticrecomp] module loaded: %s entry=0x%08X\n", path.c_str(),
-                desc->entry_point);
+-               desc->entry_point);
++  RECOMP_LOG("[staticrecomp] module loaded: %s entry=0x%08X\n", path.c_str(), desc->entry_point);
    NOTICE_LOG_FMT(POWERPC,
                   "StaticRecomp: loaded module '{}' (game_id={} entry=0x{:08X} "
+                  "code_ranges={} smc_ranges={})",
 diff --git a/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore_Run.cpp b/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore_Run.cpp
-index d91ec2d..8f9f018 100644
+index d91ec2d..46fe78d 100644
 --- a/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore_Run.cpp
 +++ b/Source/Core/Core/PowerPC/StaticRecomp/StaticRecompCore_Run.cpp
-@@ -2,6 +2,7 @@
+@@ -1,20 +1,22 @@
+ // RecompCore: StaticRecomp CPU core - Main execution loop.
  // SPDX-License-Identifier: GPL-2.0-or-later
  
- #include "Core/PowerPC/StaticRecomp/StaticRecompCore.h"
+-#include "Core/PowerPC/StaticRecomp/StaticRecompCore.h"
+-#include "Core/System.h"
+-#include "Core/PowerPC/PowerPC.h"
+-#include "Core/PowerPC/Interpreter/Interpreter.h"
+-#include "Core/PowerPC/StaticRecomp/StaticRecompLockstep.h"
++#include "Core/Config/ConfigManager.h"
++#include "Core/Config/MainSettings.h"
+ #include "Core/CoreTiming.h"
+ #include "Core/HW/CPU.h"
+-#include "Core/Config/MainSettings.h"
+-#include "Core/Config/ConfigManager.h"
+ #include "Core/HW/SystemTimers.h"
++#include "Core/PowerPC/Interpreter/Interpreter.h"
++#include "Core/PowerPC/PowerPC.h"
++#include "Core/PowerPC/StaticRecomp/StaticRecompCore.h"
++#include "Core/PowerPC/StaticRecomp/StaticRecompLockstep.h"
 +#include "Core/Symphonia.h"
- #include "Core/System.h"
- #include "Core/PowerPC/PowerPC.h"
- #include "Core/PowerPC/Interpreter/Interpreter.h"
-@@ -15,6 +16,7 @@
++#include "Core/System.h"
+ 
  #include <cstdio>
  #include <cstdlib>
  #include <memory>
@@ -1726,16 +1780,17 @@ index 30c4f98..a3fc95c 100644
    OGLGfx.h
    OGLMain.cpp
 diff --git a/Source/Core/VideoBackends/OGL/OGLConfig.cpp b/Source/Core/VideoBackends/OGL/OGLConfig.cpp
-index ce1b7a5..ba827de 100644
+index ce1b7a5..9a3b86c 100644
 --- a/Source/Core/VideoBackends/OGL/OGLConfig.cpp
 +++ b/Source/Core/VideoBackends/OGL/OGLConfig.cpp
-@@ -336,7 +336,8 @@ bool PopulateConfig(GLContext* m_main_gl_context)
+@@ -336,7 +336,9 @@ bool PopulateConfig(GLContext* m_main_gl_context)
    g_ogl_config.bSupportsAniso = GLExtensions::Supports("GL_EXT_texture_filter_anisotropic");
    g_backend_info.bSupportsComputeShaders = GLExtensions::Supports("GL_ARB_compute_shader");
    g_backend_info.bSupportsST3CTextures = GLExtensions::Supports("GL_EXT_texture_compression_s3tc");
 -  g_backend_info.bSupportsBPTCTextures = GLExtensions::Supports("GL_ARB_texture_compression_bptc");
-+  g_backend_info.bSupportsBPTCTextures = GLExtensions::Supports("GL_ARB_texture_compression_bptc") ||
-+                                         GLExtensions::Supports("GL_EXT_texture_compression_bptc");
++  g_backend_info.bSupportsBPTCTextures =
++      GLExtensions::Supports("GL_ARB_texture_compression_bptc") ||
++      GLExtensions::Supports("GL_EXT_texture_compression_bptc");
    g_backend_info.bSupportsCoarseDerivatives =
        GLExtensions::Supports("GL_ARB_derivative_control") || GLExtensions::Version() >= 450;
    g_backend_info.bSupportsTextureQueryLevels =
@@ -1825,17 +1880,17 @@ index 3b15d57..4a04ba0 100644
    if (m_max_ram_available == 0)
      ERROR_LOG_FMT(VIDEO, "Not enough system memory for custom resources.");
 diff --git a/Source/Core/VideoCommon/BPStructs.cpp b/Source/Core/VideoCommon/BPStructs.cpp
-index 180bc86..389c3a1 100644
+index 180bc86..3eef04d 100644
 --- a/Source/Core/VideoCommon/BPStructs.cpp
 +++ b/Source/Core/VideoCommon/BPStructs.cpp
-@@ -31,6 +31,7 @@
- #include "VideoCommon/PixelEngine.h"
+@@ -32,6 +32,7 @@
  #include "VideoCommon/PixelShaderManager.h"
  #include "VideoCommon/Present.h"
-+#include "VideoCommon/SymphoniaWide.h"
  #include "VideoCommon/Statistics.h"
++#include "VideoCommon/SymphoniaWide.h"
  #include "VideoCommon/TMEM.h"
  #include "VideoCommon/TextureCacheBase.h"
+ #include "VideoCommon/TextureDecoder.h"
 @@ -244,6 +245,8 @@ static void BPWritten(PixelShaderManager& pixel_shader_manager, XFStateManager&
      // this function
  
@@ -1871,7 +1926,7 @@ index 69a0968..90f5a8b 100644
    TextureCacheBase.h
    TextureConfig.cpp
 diff --git a/Source/Core/VideoCommon/HiresTextures.cpp b/Source/Core/VideoCommon/HiresTextures.cpp
-index 869671e..6c18b4c 100644
+index 869671e..056fded 100644
 --- a/Source/Core/VideoCommon/HiresTextures.cpp
 +++ b/Source/Core/VideoCommon/HiresTextures.cpp
 @@ -8,6 +8,7 @@
@@ -1882,12 +1937,11 @@ index 869671e..6c18b4c 100644
  #include <xxhash.h>
  
  #include <fmt/format.h>
-@@ -17,11 +18,14 @@
- #include "Common/FileUtil.h"
+@@ -18,10 +19,13 @@
  #include "Common/Logging/Log.h"
  #include "Common/StringUtil.h"
-+#include "Core/Config/StaticRecompSettings.h"
  #include "Core/Config/ConfigManager.h"
++#include "Core/Config/StaticRecompSettings.h"
  #include "Core/System.h"
 +#include "VideoCommon/Assets/CustomTextureData.h"
  #include "VideoCommon/Assets/DirectFilesystemAssetLibrary.h"
@@ -2216,17 +2270,21 @@ index 2bc6d58..e62e8da 100644
    }
    break;
 diff --git a/Source/Core/VideoCommon/VideoConfig.cpp b/Source/Core/VideoCommon/VideoConfig.cpp
-index a619385..1e52d65 100644
+index a619385..516fe01 100644
 --- a/Source/Core/VideoCommon/VideoConfig.cpp
 +++ b/Source/Core/VideoCommon/VideoConfig.cpp
-@@ -13,6 +13,7 @@
+@@ -11,9 +11,10 @@
+ #include "Common/Contains.h"
+ 
  #include "Core/CPUThreadConfigCallback.h"
++#include "Core/Config/ConfigManager.h"
  #include "Core/Config/GraphicsSettings.h"
  #include "Core/Config/MainSettings.h"
+-#include "Core/Config/ConfigManager.h"
 +#include "Core/Config/StaticRecompSettings.h"
- #include "Core/Config/ConfigManager.h"
  #include "Core/Core.h"
  #include "Core/Movie.h"
+ #include "Core/System.h"
 @@ -87,6 +88,11 @@ void VideoConfig::Refresh()
  
    bWidescreenHack = Config::Get(Config::GFX_WIDESCREEN_HACK);

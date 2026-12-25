@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from recomp import (KIT, VERSION, VERSION_CODE, assets, bundle, default_work, hdpack, hooks, link, module,  # noqa: E402
-                    read_state, toolkit, write_state)
+                    read_state, settings, toolkit, write_state)
 from recomp.disc import Disc, DiscError  # noqa: E402
 
 GAME = "GQSEAF"
@@ -282,7 +282,8 @@ class Build:
         say("Compiling the game's code for PC (the longest step)")
         self.module(self.work / "pcgame", f"-DCMAKE_C_COMPILER={self.tools.clang.as_posix()}",
                     "-DCMAKE_C_COMPILER_TARGET=x86_64-pc-windows-msvc", "-DCMAKE_LINKER_TYPE=MSVC",
-                    f"-DCMAKE_C_FLAGS=-march={self.args.cpu or module.cpu()}", "-DRECOMPCORE_MODULE_ENABLE_IPO=OFF")
+                    f"-DCMAKE_C_FLAGS=-march={self.args.cpu or module.cpu()} -mllvm -enable-gvn-memdep=false",
+                    "-DRECOMPCORE_MODULE_ENABLE_IPO=OFF")
         if self.args.disc2:
             self.mark("disc2", str(Path(self.disc(2).path).resolve()))
         say("Done. Start it with: python build.py play")
@@ -490,10 +491,7 @@ class Build:
 
     def play(self):
         user = self.work / "user"
-        for file in (HERE / "config").glob("*.ini"):
-            if not (user / "Config" / file.name).exists():
-                (user / "Config").mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(file, user / "Config" / file.name)
+        settings.prepare(user, HERE / "config")
         state = read_state(self.state_file)
         program, module = self.runtime / "moderngekko-run.exe", self.work / f"pcgame/g{GAME}_recomp.dll"
         if not program.exists() or not module.exists():
@@ -535,8 +533,8 @@ class Build:
 
 
 def most_jobs():
-    """Half of the processor's threads, unless there is too little memory: compiling one file can take 450 MB."""
-    return max(1, min((os.cpu_count() or 4) // 2, int((hdpack.memory() - 3) / 0.5)))
+    """Three quarters of the processor's threads, unless there is too little memory: compiling one file can take 430 MB."""
+    return max(1, min((os.cpu_count() or 4) * 3 // 4, int((hdpack.memory() - 4) / 0.5)))
 
 
 def main():

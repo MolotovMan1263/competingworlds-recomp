@@ -80,11 +80,15 @@ class GameArt private constructor(context: Context) {
     private val dst = RectF()
 
     init {
-        if (font != null) for (code in 33..122) {
-            val left = (code - 32) % 16 * cell
-            val top = (code - 32) / 16 * cell
-            val used = (0 until cell).filter { x -> (0 until cell).any { y -> Color.alpha(font.getPixel(left + x, top + y)) > 96 } }
-            if (used.isNotEmpty()) glyphs[code.toChar()] = intArrayOf(used.first(), used.last() - used.first() + 1)
+        if (font != null) {
+            val pixels = IntArray(font.width * font.height)
+            font.getPixels(pixels, 0, font.width, 0, 0, font.width, font.height)
+            for (code in 33..122) {
+                val left = (code - 32) % 16 * cell
+                val top = (code - 32) / 16 * cell
+                val used = (left until left + cell).filter { x -> (top until top + cell).any { y -> pixels[y * font.width + x] ushr 24 > 96 } }
+                if (used.isNotEmpty()) glyphs[code.toChar()] = intArrayOf(used.first() - left, used.last() - used.first() + 1)
+            }
         }
     }
 

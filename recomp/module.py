@@ -12,9 +12,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SOURCES = ["cpu", "cpu_exception", "cpu_interpreter", "cpu_interpreter_table", "cpu_interpreter_float", "cpu_interpreter_integer"]
-OPTIONS = ["--target=x86_64-pc-windows-msvc", "-O2", "-DNDEBUG", "-std=gnu11", "-ffp-contract=off", "-fno-fast-math",
-           "-fno-stack-protector", "-w", "-nostdinc", '-DMODULE_GAME_ID="GQSEAF"', '-DDOLRECOMP_CPU_HEADER="core/cpu.h"']
+# See toolkit.py about -mllvm.
+OPTIONS = ["--target=x86_64-pc-windows-msvc", "-O2", "-mllvm", "-enable-gvn-memdep=false", "-DNDEBUG", "-std=gnu11",
+           "-ffp-contract=off", "-fno-fast-math", "-fno-stack-protector", "-w", "-nostdinc",
+           '-DMODULE_GAME_ID="GQSEAF"', '-DDOLRECOMP_CPU_HEADER="core/cpu.h"']
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+LOW_PRIORITY = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)  # so that the PC stays usable
 
 
 class CompileError(Exception):
@@ -54,7 +57,7 @@ def cpu():
 
 def call(command, cwd):
     result = subprocess.run([str(c) for c in command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+                            encoding="utf-8", errors="replace", creationflags=NO_WINDOW | LOW_PRIORITY)
     if result.returncode:
         raise CompileError(f"{result.stdout.strip()[-1500:]}\nfailed ({result.returncode}): {Path(str(command[-1])).name}")
 

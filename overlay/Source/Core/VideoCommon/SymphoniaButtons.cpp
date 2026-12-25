@@ -12,8 +12,8 @@
 
 #include "Common/CommonTypes.h"
 #include "Common/StringUtil.h"
-#include "Core/Config/StaticRecompSettings.h"
 #include "Core/Config/ConfigManager.h"
+#include "Core/Config/StaticRecompSettings.h"
 #include "VideoCommon/Assets/CustomTextureData.h"
 #include "VideoCommon/SymphoniaButtonArt.h"
 #include "VideoCommon/TextureDecoder.h"
@@ -53,20 +53,20 @@ struct Prompt
 
 // The pictures of 24 x 24 pixels, which the menus use.
 constexpr Prompt PROMPTS[] = {
-    {0x56574c8c0f5528a2, STICK, ""},         {0xcc69e66852c9463e, STICK, "_up"},
-    {0x90c1213f36485a08, STICK, "_down"},    {0x424bbc9c8d1a4202, STICK, "_right"},
-    {0xce913b272ba376b3, STICK, "_left"},    {0xb098c63acf3b4489, A, ""},
-    {0xa1b2e447dde569bf, A, " down"},        {0xa2ed51834d151f13, B, ""},
-    {0x9b1b36f5c0c16cf9, B, " down"},        {0xacc7118138865a25, X, ""},
-    {0x6bec5769ffbb45d6, X, " down"},        {0x6ac579026a47c830, Y, ""},
-    {0xbbbef863a3da5078, Y, " down"},        {0xfbf25c4deded8faa, L, ""},
-    {0xbff09604ab60e943, L, " down"},        {0x96a30e0ea4ec9123, R, ""},
-    {0xe9d7d089e5f55684, R, " down"},        {0x75abd9a1c5a36066, START, ""},
-    {0xed4dcedd2056c135, START, " down"},    {0xa7a13541e36372a6, Z, ""},
-    {0x039924dd027403fe, Z, " down"},        {0x7da5cec2fb797aa5, C_STICK, ""},
-    {0x3ba05937b1eb116e, C_STICK, "_up"},    {0x5e119853e7c38610, C_STICK, "_down"},
-    {0xec92e5b0c4621cab, D_PAD, ""},         {0x4b571ddefbedbdc7, D_PAD, "_up"},
-    {0xbea19ac7e8a7cf7a, D_PAD, "_down"},    {0xe89eebb785110227, D_PAD, "_right"},
+    {0x56574c8c0f5528a2, STICK, ""},      {0xcc69e66852c9463e, STICK, "_up"},
+    {0x90c1213f36485a08, STICK, "_down"}, {0x424bbc9c8d1a4202, STICK, "_right"},
+    {0xce913b272ba376b3, STICK, "_left"}, {0xb098c63acf3b4489, A, ""},
+    {0xa1b2e447dde569bf, A, " down"},     {0xa2ed51834d151f13, B, ""},
+    {0x9b1b36f5c0c16cf9, B, " down"},     {0xacc7118138865a25, X, ""},
+    {0x6bec5769ffbb45d6, X, " down"},     {0x6ac579026a47c830, Y, ""},
+    {0xbbbef863a3da5078, Y, " down"},     {0xfbf25c4deded8faa, L, ""},
+    {0xbff09604ab60e943, L, " down"},     {0x96a30e0ea4ec9123, R, ""},
+    {0xe9d7d089e5f55684, R, " down"},     {0x75abd9a1c5a36066, START, ""},
+    {0xed4dcedd2056c135, START, " down"}, {0xa7a13541e36372a6, Z, ""},
+    {0x039924dd027403fe, Z, " down"},     {0x7da5cec2fb797aa5, C_STICK, ""},
+    {0x3ba05937b1eb116e, C_STICK, "_up"}, {0x5e119853e7c38610, C_STICK, "_down"},
+    {0xec92e5b0c4621cab, D_PAD, ""},      {0x4b571ddefbedbdc7, D_PAD, "_up"},
+    {0xbea19ac7e8a7cf7a, D_PAD, "_down"}, {0xe89eebb785110227, D_PAD, "_right"},
     {0x1df5002d7813891f, D_PAD, "_left"},
 };
 
@@ -112,9 +112,8 @@ bool Draw(const std::vector<std::string>& setting, Control control, std::string_
   return true;
 }
 
-std::shared_ptr<VideoCommon::CustomTextureData> MakePicture(u32 width, u32 height,
-                                                            AbstractTextureFormat format,
-                                                            size_t bytes)
+std::shared_ptr<VideoCommon::CustomTextureData>
+MakePicture(u32 width, u32 height, AbstractTextureFormat format, size_t bytes)
 {
   auto data = std::make_shared<VideoCommon::CustomTextureData>();
   auto& level = data->m_slices.emplace_back().m_levels.emplace_back();

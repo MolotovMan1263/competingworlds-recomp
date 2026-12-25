@@ -143,8 +143,10 @@ data class SaveBackup(val file: File, val target: String, val replacedAt: Date, 
         }.sortedByDescending { it.replacedAt }
     }
 
-    /** Puts this version back, and keeps the current one as a backup. Only while the game isn't running. */
+    /** Puts this version back into its slot, and keeps the current one as a backup. Only while the game isn't running. */
     fun restore(card: File) {
-        SaveTransfer.replace(file.readBytes(), File(card, target), file.parentFile!!)
+        // The slot's file may have another name by now, and the game only loads one for each slot.
+        val now = SaveTransfer.find(card, save.number) ?: File(card, target)
+        SaveTransfer.replace(file.readBytes(), now, file.parentFile!!)
     }
 }

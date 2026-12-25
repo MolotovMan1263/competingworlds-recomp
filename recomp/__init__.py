@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 
+VERSION, VERSION_CODE = "0.6.0", 9  # shown in the launchers; raise both for each release
 KIT = Path(__file__).resolve().parents[2]
 if not (KIT / "tools/module/version.txt").exists():
     KIT = None
@@ -28,5 +29,3 @@ def default_work():
     if KIT:  # stays the same when a new version is unpacked somewhere else
         return str(Path(os.environ["LOCALAPPDATA"], "CompetingWorlds"))
     return "C:/tw" if os.name == "nt" else str(Path.home() / "competingworlds")
-
-VERSION, VERSION_CODE = "0.5.1", 7  # shown in the launchers; raise both for each release

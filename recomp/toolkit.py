@@ -12,11 +12,17 @@ from . import hooks
 
 HEADERS = ["math.h", "stdatomic.h", "stdbool.h", "stddef.h", "stdint.h", "stdio.h", "stdlib.h", "string.h"]
 SOURCES = ["cpu", "cpu_exception", "cpu_interpreter", "cpu_interpreter_table", "cpu_interpreter_float", "cpu_interpreter_integer"]
-# Paths are relative to the app's work folder. Keep these in step with module-template/CMakeLists.txt.
+# Versions of the toolkit whose game is just as good, so that an update of the app doesn't cost a new build. Empty this when
+# a change to hooks.py, symphonia_lzx.c or the runtime needs one.
+EARLIER = ["d74fd9cb10dcc177"]  # 0.1.0 to 0.5.1, which only took longer to build
+# Paths are relative to the app's work folder. Keep these in step with module-template/CMakeLists.txt. More than half of the
+# compiler's time went into one search for repeated reads from memory, which finds next to nothing in this code: hence -mllvm.
 COMPILE = """--target=aarch64-linux-android29
 -march=armv8.2-a
 -mtune=cortex-x3
 -O2
+-mllvm
+-enable-gvn-memdep=false
 -DNDEBUG
 -std=gnu11
 -fPIC
@@ -85,7 +91,7 @@ def hook_lines():
     return "".join(f"{site:08X}\t{code}\n" for site, code in hooks.SITES.items())
 
 
-def build(dolphin, llvm_source, ndk, out):
+def build(dolphin, llvm_source, ndk, out, earlier=EARLIER):
     files = {"compile.txt": COMPILE.encode(), "link.txt": LINK.encode(),
              "hooks.txt": hook_lines().encode()}
     for name in SOURCES:
@@ -114,6 +120,7 @@ def build(dolphin, llvm_source, ndk, out):
             z.writestr(zipfile.ZipInfo(name, (2000, 1, 1, 0, 0, 0)), data, zipfile.ZIP_DEFLATED)
     out.mkdir(parents=True, exist_ok=True)
     (out / "toolkit.zip").write_bytes(packed.getvalue())
-    # The app rebuilds the game when this changes.
-    (out / "toolkit.txt").write_text(hashlib.sha256(packed.getvalue()).hexdigest()[:16], newline="\n")
+    # The app rebuilds the game when this changes, unless it has one from an earlier version in the list.
+    version = hashlib.sha256(packed.getvalue()).hexdigest()[:16]
+    (out / "toolkit.txt").write_text("\n".join([version, *earlier]), newline="\n")
     return len(files)

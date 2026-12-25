@@ -11,7 +11,7 @@ enum class GearSlot(val title: String, val kind: String) {
 }
 
 /**
- * The rest of a .gci save: gear, the bag, money, Grade, affection and cooking. [SaveWeapons] has the weapons.
+ * The rest of a .gci save: gear, the bag, money, Grade, affection, cooking, titles and mystic artes. [SaveWeapons] has the weapons.
  * Works on bytes and never touches the disk. recomp/items.py does the same for the PC launcher.
  */
 object SaveItems {
@@ -153,6 +153,82 @@ object SaveItems {
         text.trim().replace("\n", "").split("|").map { Thing(it.substringBefore(" ").toInt(), it.substringAfter(" ")) }
     }
 
+    /** An arte that the game has in its lists, but never turns on itself. [place] is where it is in that list. */
+    class MysticArte(val who: Int, val name: String, val arte: Int, val place: Int)
+
+    val mysticArtes = listOf(
+        MysticArte(0, "Falcon's Crest", 228, 34), MysticArte(1, "-????-", 251, 30),
+        MysticArte(2, "Indignation Judgment", 248, 36), MysticArte(3, "Sacred Light", 222, 25)
+    )
+
+    /** [adds] is what a level-up adds while it is worn: HP and TP, and then in tenths the rest of [TITLE_STATS]. */
+    class Title(val who: Int, val number: Int, val name: String, private val adds: List<Int>) {
+        /** The costume that comes with it, or 0. */
+        val costume = if (who == 8 && number != 5) 0 else COSTUMES[number] ?: 0
+
+        /** What it does, in a few words. */
+        val about: String
+            get() {
+                if (costume != 0) return "Changes the costume"
+                val parts = adds.indices.filter { adds[it] != 0 }.map { i ->
+                    val value = if (i < 2 || adds[i] % 10 == 0) "${if (i < 2) adds[i] else adds[i] / 10}" else "${adds[i] / 10}.${adds[i] % 10}"
+                    "+$value ${TITLE_STATS[i]}"
+                }
+                return if (parts.isEmpty()) "No bonus" else "${parts.joinToString(", ")} at each level-up"
+            }
+    }
+
+    private val COSTUMES = mapOf(5 to 1, 6 to 2, 7 to 4)
+    private val TITLE_STATS = listOf("max HP", "max TP", "strength", "defense", "intelligence", "evasion", "accuracy")
+
+    /** Each character's titles. In the game's order, so that the first is number 1. The empty ones were never used. */
+    val titles: List<List<Title>> = """
+Swordsman|Drifting Swordsman 1 0 2 2|Eternal Swordsman 7 0 7 6 0 0 6|Gourmet King 0 0 0 5 4 5|Nobleman|Arrgh, Me Hearties|Beach Boy|
+Gentle Idealist 0 1 0 4 4|Peeping Tom 0 0 0 0 5 5|Midlife Crisis 0 1 0 0 6|||Sword of Swords 4 3 4 4 4 4 4|
+Tactical Leader 0 3 0 0 5 5 5|Grand Swordsman 4 0 4 3|Master Swordsman 5 0 5 4 0 0 4|Holy Sword 0 0 0 10 0 10|
+Combo Newbie 0 0 3 0 0 0 2|Comboist 0 1 4 0 0 0 4|Combo Expert 6 2 6 0 0 0 2|Combo Master 0 5 0 0 0 0 10|Tetra Slash 2 0 2|
+Brave Soul 5 0 5 4 0 5|Lone General 0 0 0 2 0 3|Boorish General 0 1 0 0 3|Gung Ho 6 2 0 5|Eternal Apprentice 3 0 2 2 0 4 3|
+Berserker 10 0 10 0 0 0 6
+#
+Fledgling Chosen|Spiritua Reborn 4 0 5 0 0 3|Klutz 1 0 1 0 0 0 2|Charismatic Chef 0 0 0 5 4 5|Fair Lady|Maid|Mermaid|
+Ill-fated Girl 3 0 0 3|Dog Lover 0 0 0 0 4 4 4|Ironing Board 5 0 0 4|Turbo Waitress 0 0 0 2 2|Super Girl 4 3 4 4 4 4 4|
+Chosen 0 2 0 0 3 0 2|Tiny Angel 0 0 4 0 4 0 3|Angelic Maiden 10 0 0 10|Little Pickpocket 6 0 6 6|Oblivious 3|
+Single-minded 0 1 0 0 0 0 2|Self-control 0 0 0 1 1|Don't Run! 0 1 0 0 0 1|Friendship First 3 3 3 3 3 3 3
+#
+Magic User|Honor Roll 0 0 0 0 1 0 1|Friend 0 0 4 3|Little Chef 0 0 0 5 4 5|Easter Sunday|Katz Katz Katz|Beach Comber|
+Brotherly Love 1 0 0 1|Item Collector 10 0 10|Figurine Collector 0 0 10 10|Strategist 2 0 3|Ultimate Kid 4 3 4 4 4 4 4|
+Mana Master 0 3 0 0 5 2 2|Sorcerer 2 1 0 0 0 0 1|Warlock 3 2 0 0 1 0 2|Experimental 1 0 1 0 0 0 3|Study Harder! 0 0 0 0 0 2 2|
+Dependent 0 0 0 1 1|Magic Cycle 0 1 0 0 2|I Hate Gels! 3 1 3 3 3 3 3
+#
+Teacher|Archeological Mania 0 1 0 0 2|Grand Healer 0 1 2 2|Passable Chef? 0 0 0 5 4 5|Glamorous Beauty|Maiden|No, Not the Sun!|
+Sisterly Love 0 0 1 0 0 0 1|Monster Collector 0 3 0 0 10|Gladiator Queen 4 3 4 4 4 4 4|Researcher 2 0 0 0 3|Professor 4 0 8 0 4 2|
+Wisewoman 10 0 0 0 10|Item Keeper 0 0 0 3 0 3|Crimson Rose 0 0 0 0 4 4|Never Say Never 5 0 0 4|Survivor 2 1 2 2 2 2 2
+#
+Mysterious Assassin|Summoner 0 1 0 0 3|Elemental Summoner 0 2 0 0 4 0 3|Master Summoner 0 3 0 0 5 0 4|You Look Great!|Successor|
+Queen of the Beach|Master Cook 0 0 0 5 4 5|Treasure Hunter 0 0 5 5 10|WOW!|Rose of Battle 4 3 4 4 4 4 4|Acrobat 2 0 3 2|
+Ultimate Summoner 10 0 0 10|Chicken 0 1 0 0 2 3|Indecisive 1 0 0 2|Party Comboist 0 0 2 0 0 0 2|Combo Conductor 1 0 3 0 0 0 3
+#
+Magic Swordsman|Princess Guard 0 0 4 3|Gigolo 2 1 2 2 2 2 2|Gourmet Prince 0 0 0 5 4 5|Narcissist|Masked Swordsman|Pickup Artist|
+Idiot Chosen 0 0 3 0 0 3|Grand Champion 4 3 4 4 4 4 4|Gleaming Knight 3 2 2 0 1|Elegant Swordsman 10 0 0 10|Tetra Slash 2 0 2|
+Casanova 0 0 0 2 2 2|Gilgamesh 8 1 8 8|Commander-in-Chief 0 1 0 0 3|Loudmouth 0 0 0 0 3 2 2
+#
+Taciturn Girl|Mature Kid 7 2 0 0 0 0 3|Empty Soul 4 3 4 4 4 4 4|Master Chef 0 0 0 5 4 5|Little Madam|Dream Traveler|First-timer at Sea|
+Paw Mania 0 1 0 0 5|Deadly Flower 3 2 3 3 3 3 3|Axman 2 1 0 3|Bursting Girl 10 0 10|Fragile Shield 2 0 0 3|Lone Girl 0 0 0 2 2 2|
+Associate 0 0 0 3 3|Hunter 0 0 3 0 0 0 2
+#
+Convict|El Presidente 0 0 5 5 4|Eternal Sinner 0 2 0 0 0 5 5|True Chef 0 0 0 5 4 5|Dandy|God of The Kitchen|Swimmer|
+Paw Dandy 0 1 0 0 5|King of the Coliseum 4 2 4 4 4 4 4|Battle Artist 5 0 5 0 0 0 4|Perfect Battler 10 0 10|Testosterone 0 0 0 0 4 4|
+Potion King 0 0 3 3 0 0 3|Way of the Jungle 4 0 0 3 0 3|Pratfall King 2 0 0 4 0 4
+#
+Mercenary|Traitor 0 2 0 2 2|Dad 0 0 0 0 3 3 3|Gourmet Master 0 0 0 5 4 5|Judgment|Conqueror 4 3 4 4 4 4 4|Magic Swordsman 2 1 0 0 1|
+Battle God 3 0 2 0 1|War God 10 0 0 0 10 0 5|Tetra Slash 2 0 2
+""".split("#").mapIndexed { who, text ->
+        text.trim().replace("\n", "").split("|").mapIndexedNotNull { i, row ->
+            val (name, numbers) = Regex("""(.+?)((?: \d+)*)""").matchEntire(row)?.destructured ?: return@mapIndexedNotNull null
+            Title(who, i + 1, name, numbers.split(" ").filter { it.isNotEmpty() }.map { it.toInt() })
+        }
+    }
+
     const val MOST_GALD = 99_999_999
     const val MOST_GRADE = 999_999
     const val MOST_AFFECTION = 9999
@@ -166,6 +242,13 @@ object SaveItems {
     private const val AFFECTION = 0x5A
     private const val COOKING = 0xF4
     private const val BALANCE = 0x24
+    private const val TITLE = 0x0E
+    private const val COSTUME = 0x11
+    private const val OWNED = 0x20
+    private const val FLAGS = SAVE + 3229 // of the story, one bit each
+    private const val VARIABLES = SAVE + 8128 // of the story, four bytes each
+    private const val LEARNED = 0x68 // three lists: learned, seen in the menu, and allowed for the computer
+    private const val BUTTONS = 0xD8 // six artes on buttons
     private const val ITEMS = SAVE + 0xEAD
     private const val ITEM_LIMIT = SAVE + 7712
     private const val GRADE = SAVE + 7976
@@ -244,6 +327,52 @@ object SaveItems {
     fun setAffection(save: ByteArray, who: Int, value: Int): ByteArray = SaveWeapons.change(save) {
         require(who in 1..8) { "Lloyd has no affection." }
         it.putShort(MEMBERS + who * MEMBER_SIZE + AFFECTION, value.coerceIn(0, MOST_AFFECTION).toShort())
+    }
+
+    /** Whether it is in the game's Tech menu, where the player can put it on a button. */
+    fun mystic(save: ByteArray, one: MysticArte): Boolean =
+        ByteBuffer.wrap(save).getLong(MEMBERS + one.who * MEMBER_SIZE + LEARNED) shr one.place and 1L != 0L
+
+    /** Off does what the game's own Forget does. */
+    fun setMystic(save: ByteArray, one: MysticArte, on: Boolean): ByteArray = SaveWeapons.change(save) { data ->
+        val bit = 1L shl one.place
+        for (list in 0 until 3) {
+            val at = MEMBERS + one.who * MEMBER_SIZE + LEARNED + list * 8
+            data.putLong(at, if (on) data.getLong(at) or bit else data.getLong(at) and bit.inv())
+        }
+        // Others can have it on a shortcut.
+        if (!on) for (who in SaveWeapons.people.indices) for (button in 0 until 6) {
+            val at = MEMBERS + who * MEMBER_SIZE + BUTTONS + button * 2
+            if (data.getShort(at).toInt() == one.arte) data.putShort(at, 0)
+        }
+    }
+
+    /** The number of the title that this character wears. */
+    fun title(save: ByteArray, who: Int): Int = save[MEMBERS + who * MEMBER_SIZE + TITLE + 1].toInt() and 0xFF
+    fun owns(save: ByteArray, one: Title): Boolean =
+        ByteBuffer.wrap(save).getInt(MEMBERS + one.who * MEMBER_SIZE + OWNED) shr one.number and 1 != 0
+
+    private fun unlock(data: ByteBuffer, one: Title) {
+        val at = MEMBERS + one.who * MEMBER_SIZE + OWNED
+        data.putInt(at, data.getInt(at) or (1 shl one.number))
+    }
+
+    /** Everyone keeps wearing the title they wear. */
+    fun unlockTitles(save: ByteArray): ByteArray = SaveWeapons.change(save) { data -> titles.flatten().forEach { unlock(data, it) } }
+
+    /** Unlocks a title and puts it on, with the costume that the game would choose for it. */
+    fun setTitle(save: ByteArray, one: Title): ByteArray = SaveWeapons.change(save) { data ->
+        unlock(data, one)
+        if (title(save, one.who) == one.number) return@change
+        // The story changes what Colette and Presea normally wear.
+        val changed = when (one.who) {
+            1 -> data.getInt(VARIABLES + 3 * 4) != 0
+            6 -> data.get(FLAGS + 28 / 8).toInt() shr 28 % 8 and 1 == 0
+            else -> false
+        }
+        val member = MEMBERS + one.who * MEMBER_SIZE
+        data.putShort(member + TITLE, (one.who shl 8 or one.number).toShort())
+        data.put(member + COSTUME, (if (one.costume != 0) one.costume else if (changed) 3 else 0).toByte())
     }
 
     fun mastered(save: ByteArray, who: Int): Int = (0 until RECIPES).count { save[MEMBERS + who * MEMBER_SIZE + COOKING + it] >= MASTERED }

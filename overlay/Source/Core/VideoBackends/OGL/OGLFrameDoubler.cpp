@@ -77,8 +77,8 @@ bool FrameDoubler::Start(GLContext* context)
       s_extrapolate =
           reinterpret_cast<ExtrapolateFn>(context->GetFuncAddress("glExtrapolateTex2DQCOM"));
     }
-    s_presentation_time = reinterpret_cast<PresentationTimeFn>(
-        context->GetFuncAddress("eglPresentationTimeANDROID"));
+    s_presentation_time =
+        reinterpret_cast<PresentationTimeFn>(context->GetFuncAddress("eglPresentationTimeANDROID"));
     s_compositor_timing = reinterpret_cast<CompositorTimingFn>(
         context->GetFuncAddress("eglGetCompositorTimingANDROID"));
   }
@@ -177,10 +177,11 @@ void FrameDoubler::Report(s64 now)
   m_screen_period = static_cast<double>(interval);
 
   g_shown_pictures = static_cast<int>(std::lround((m_finished + m_predicted) / seconds));
-  DOUBLER_LOG("finished %.1f/s, predicted %.1f/s, extra work %.2f ms, screen %.1f Hz, speed %.0f%%, "
-              "pauses %d",
-              m_finished / seconds, m_predicted / seconds, m_cost / MS,
-              interval > 0 ? 1e9 / interval : 0.0, Core::System::GetInstance().GetPerfMetrics().GetSpeed() * 100, m_pauses);
+  DOUBLER_LOG(
+      "finished %.1f/s, predicted %.1f/s, extra work %.2f ms, screen %.1f Hz, speed %.0f%%, "
+      "pauses %d",
+      m_finished / seconds, m_predicted / seconds, m_cost / MS, interval > 0 ? 1e9 / interval : 0.0,
+      Core::System::GetInstance().GetPerfMetrics().GetSpeed() * 100, m_pauses);
   m_report_start = now;
   m_finished = m_predicted = 0;
 }
@@ -229,7 +230,8 @@ bool FrameDoubler::Present(GLContext* context, u32 width, u32 height)
   const bool useful = steady && m_period > 14 * MS && m_period < 40 * MS;
   // A screen that can't show more would hold the game back.
   const bool screen_fits = m_screen_period == 0 || m_screen_period < m_period * 0.6;
-  if (now >= m_paused_until && useful && Core::System::GetInstance().GetPerfMetrics().GetSpeed() < 0.95)
+  if (now >= m_paused_until && useful &&
+      Core::System::GetInstance().GetPerfMetrics().GetSpeed() < 0.95)
     ++m_slow;
   else if (m_slow > 0)
     --m_slow;

@@ -29,7 +29,7 @@ enum Bonus : u32
   BONUS_30_ITEMS = 0x10000,
 };
 
-// Bits of the SymphoniaCheats setting. tools/patch-widescreen.py uses the same values.
+// Bits of the SymphoniaCheats setting. recomp/hooks.py uses the same values.
 enum Cheat : u32
 {
   CHEAT_HP = 0x01,

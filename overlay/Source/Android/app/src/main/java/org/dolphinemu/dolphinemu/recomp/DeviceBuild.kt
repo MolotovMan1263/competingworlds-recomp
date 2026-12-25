@@ -30,14 +30,16 @@ data class BuildProgress(
  */
 class DeviceBuild private constructor(private val context: Context) {
     private val tools = File(context.applicationInfo.nativeLibraryDir.orEmpty())
-    private val version: String? = try {
-        context.assets.open("toolkit.txt").use { it.readBytes().decodeToString().trim() }
+    /** This toolkit, and then earlier ones that build a game that is just as good. Empty in an app without one. */
+    private val versions = try {
+        context.assets.open("toolkit.txt").bufferedReader().use { it.readLines() }.filter { it.isNotBlank() }
     } catch (_: IOException) {
-        null
+        emptyList()
     }
+    private val version = versions.firstOrNull()
 
     // Not included in Android's backups: it is made from the owner's disc.
-    private val root = File(context.noBackupFilesDir, "gamecode")
+    private val root = File(context.noBackupFilesDir, "gamecode").also { keepEarlier(it, versions) }
     /** The results: the game's code, maps and menu art. */
     internal val finished = File(root, version ?: "none")
     private val work = File(root, "work-$version")
@@ -165,7 +167,8 @@ class DeviceBuild private constructor(private val context: Context) {
             report("Compiling the game's code", 0.05f + 0.93f * now / total, minutes)
         }
         report("Compiling the game's code", 0.05f + 0.93f * before / total)
-        List(jobs()) {
+        val workers = jobs()
+        List(workers) {
             thread {
                 while (failure.get() == null && !stopped) {
                     val file = queue.poll() ?: break
@@ -182,6 +185,11 @@ class DeviceBuild private constructor(private val context: Context) {
         if (stopped) throw IOException("Stopped")
         failure.get()?.let { throw it }
         for (file in again) one(file)
+        val seconds = (System.nanoTime() - began) / 1_000_000_000
+        runCatching {
+            File(context.getExternalFilesDir(null), "build-time.txt")
+                .writeText("${left.size} of ${all.size} files in $seconds s, $workers at once, ${again.size} tried twice\n")
+        }
     }
 
     private fun cores() = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
@@ -235,6 +243,15 @@ class DeviceBuild private constructor(private val context: Context) {
         private const val MODULE = "gGQSEAF_recomp.so"
         private const val DOL_SHA1 = "01a4ad21219e5635cbca144ea5de0c3dd284dc39"
         private const val SPACE = 700L shl 20
+
+        /** Goes on using the game that one of the earlier toolkits built, so that an update doesn't cost a new build. */
+        internal fun keepEarlier(root: File, versions: List<String>) {
+            val now = File(root, versions.firstOrNull() ?: return)
+            if (File(now, MODULE).exists()) return
+            val earlier = versions.drop(1).map { File(root, it) }.firstOrNull { File(it, MODULE).exists() } ?: return
+            now.deleteRecursively()
+            earlier.renameTo(now)
+        }
 
         @android.annotation.SuppressLint("StaticFieldLeak") // the application's context
         @Volatile private var instance: DeviceBuild? = null

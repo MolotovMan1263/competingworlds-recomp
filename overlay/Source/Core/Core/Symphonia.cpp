@@ -11,8 +11,8 @@
 
 #include "Common/Swap.h"
 #include "Core/Config/ConfigManager.h"
-#include "Core/Config/StaticRecompSettings.h"
 #include "Core/Config/MainSettings.h"
+#include "Core/Config/StaticRecompSettings.h"
 #include "Core/Core.h"
 #include "Core/CoreTiming.h"
 #include "Core/HW/GPFifo.h"
@@ -36,10 +36,10 @@ struct Value
 constexpr u32 W640 = 0x44200000, W853 = 0x44555555, R4_3 = 0x3FAAAAAB, R16_9 = 0x3FE38E39;
 
 // From gamemasterplc's 16:9 Gecko code. The code changes that go with these are built into the
-// recompiled module by tools/patch-widescreen.py.
+// recompiled module by recomp/hooks.py.
 constexpr Value MAIN_VALUES[] = {
-    {0x8035D88C, W640, W853},  {0x8035AE50, W640, W853},  {0x8035B728, W640, W853},
-    {0x8035BB18, W640, W853},  {0x8035C44C, W640, W853},  {0x8035B654, R4_3, R16_9},
+    {0x8035D88C, W640, W853},  {0x8035AE50, W640, W853}, {0x8035B728, W640, W853},
+    {0x8035BB18, W640, W853},  {0x8035C44C, W640, W853}, {0x8035B654, R4_3, R16_9},
     {0x8035AFF8, R4_3, R16_9},
 };
 constexpr Value BATTLE_VALUES[] = {
@@ -59,7 +59,7 @@ void Apply(const Core::CPUThreadGuard& guard, const Value (&values)[N], bool wid
   }
 }
 
-// Read by the code that tools/patch-widescreen.py builds into the recompiled module. This spot is
+// Read by the code that recomp/hooks.py builds into the recompiled module. This spot is
 // after the last exception handler, which nothing uses.
 constexpr u32 WORLD_60FPS_FLAG = 0x800017FC;
 constexpr u32 WORLD_60FPS_ON = 0x36304650;
@@ -82,17 +82,19 @@ constexpr u16 MODE_FIELD = 0x87;
 constexpr u16 MODE_WORLD = 0x8A;
 // Asking for a screen is done by writing its number without 0x80.
 constexpr u16 MODE_BOOT = 0, ASK_INTRO = 5, MODE_INTRO = 0x85;
-constexpr u32 MOVIE_CAN_SKIP = 0x8035A718;  // the movie player ends the movie on Start if this is set
+constexpr u32 MOVIE_CAN_SKIP =
+    0x8035A718;  // the movie player ends the movie on Start if this is set
 constexpr u32 SKIP_INTRO_LIMIT = 60 * 60;  // frames, in case something needs an answer
 std::atomic<bool> s_press_start = false;
 // The battle module's fighters. The party comes first, in party order.
 constexpr u32 FIGHTER_HP = 0x812DEF28;
 constexpr u32 FIGHTER_SIZE = 0x1BA0;
-constexpr u32 FIGHTER_STATS = 0x812DDEC8;  // pointer to: +0x20 max hp, +0x24 hp, +0x28 max tp, +0x2A tp
-constexpr u32 AFFECTION = 0x5A;            // from the start of a member
-constexpr u32 COOKING = 0xF4;              // 24 recipes, 8 is mastered
-constexpr u32 SAVE_GRADE = 0x1F28;         // hundredths
-constexpr u32 SAVE_BOTTLE = 0x1E23;        // 1 holy (fewer enemies), 2 dark (more)
+constexpr u32 FIGHTER_STATS =
+    0x812DDEC8;                      // pointer to: +0x20 max hp, +0x24 hp, +0x28 max tp, +0x2A tp
+constexpr u32 AFFECTION = 0x5A;      // from the start of a member
+constexpr u32 COOKING = 0xF4;        // 24 recipes, 8 is mastered
+constexpr u32 SAVE_GRADE = 0x1F28;   // hundredths
+constexpr u32 SAVE_BOTTLE = 0x1E23;  // 1 holy (fewer enemies), 2 dark (more)
 constexpr u32 SAVE_UNISON = 0x1E50;
 constexpr u32 AT_SAVE_POINT = 0x8035A73D;
 constexpr u32 SAVE_VISITED = 7672;  // 16 bytes for each world
@@ -129,8 +131,7 @@ void WriteBonuses(const Core::CPUThreadGuard& guard, u32 save, u32 bonuses)
 {
   // The other bits of this value aren't bonuses.
   const u16 other = MMU::HostRead<u16>(guard, save + SAVE_BONUSES) & ~BONUS_MASK;
-  MMU::HostWrite<u16>(guard, static_cast<u16>(other | (bonuses & BONUS_MASK)),
-                      save + SAVE_BONUSES);
+  MMU::HostWrite<u16>(guard, static_cast<u16>(other | (bonuses & BONUS_MASK)), save + SAVE_BONUSES);
   const u8 limit = (bonuses & BONUS_30_ITEMS) != 0 ? 30 : 20;
   MMU::HostWrite<u8>(guard, limit, save + SAVE_ITEM_LIMIT);
 }
@@ -157,7 +158,9 @@ void SaveWorldPosition(const Core::CPUThreadGuard& guard, Status& status)
   // Both are zero while the overworld loads.
   if (!(std::abs(x) < 1000000.0f && std::abs(z) < 1000000.0f) || (x == 0.0f && z == 0.0f))
     return;
-  const auto wrap = [](s32 value, s32 size) { return static_cast<u32>((value % size + size) % size); };
+  const auto wrap = [](s32 value, s32 size) {
+    return static_cast<u32>((value % size + size) % size);
+  };
   status[2] = 1;
   PutU32(status, 276, wrap(static_cast<s32>(x) + WORLD_OFFSET, WORLD_WIDTH));
   PutU32(status, 280, wrap(WORLD_OFFSET - static_cast<s32>(z), WORLD_HEIGHT));
@@ -233,6 +236,36 @@ void SaveStatus(const Core::CPUThreadGuard& guard, bool battle_loaded, bool worl
   s_status = status;
 }
 
+// Colette's and Genis's mystic artes normally take over from another arte when its chant starts.
+// With this bit in their flags, the chant only ends that way, so on a button of their own it would
+// never end. The save editor puts them into the list of learned artes.
+constexpr u32 SAVE_LEARNED = 0x68;  // from the start of a member, one bit for each arte
+struct MysticArte
+{
+  u32 member;
+  u32 place;
+  u32 flags;
+  u32 normal;
+};
+constexpr u32 CHANTS_FOREVER = 0x20;
+constexpr MysticArte MYSTIC_ARTES[] = {{1, 30, 0x8020860C, 0x010400A3},
+                                       {2, 36, 0x80208504, 0x004401A3}};
+
+void FixMysticArtes(const Core::CPUThreadGuard& guard, u32 save)
+{
+  for (const MysticArte& arte : MYSTIC_ARTES)
+  {
+    const u64 learned = MMU::HostRead<u64>(
+        guard, save + SAVE_MEMBERS + arte.member * SAVE_MEMBER_SIZE + SAVE_LEARNED);
+    const u32 now = MMU::HostRead<u32>(guard, arte.flags);
+    const u32 wanted =
+        (learned >> arte.place & 1) != 0 ? arte.normal & ~CHANTS_FOREVER : arte.normal;
+    // Only replace what is known, so nothing else that uses this memory can be damaged.
+    if (now != wanted && (now | CHANTS_FOREVER) == arte.normal)
+      MMU::HostWrite<u32>(guard, wanted, arte.flags);
+  }
+}
+
 void ApplyCheats(const Core::CPUThreadGuard& guard, bool battle_loaded)
 {
   static u32 s_last = 0;
@@ -247,6 +280,7 @@ void ApplyCheats(const Core::CPUThreadGuard& guard, bool battle_loaded)
   const u32 ended = s_last & ~cheats;
   s_last = cheats;
   const u16 mode = MMU::HostRead<u16>(guard, GAME_MODE);
+  FixMysticArtes(guard, *save);
 
   if ((cheats & CHEAT_FEW_ENEMIES) != 0)
     MMU::HostWrite<u8>(guard, 1, *save + SAVE_BOTTLE);
@@ -327,8 +361,8 @@ void SkipIntro(const Core::CPUThreadGuard& guard)
   if (mode == MODE_INTRO)
     s_step = Step::Movie;
 
-  const bool waiting = s_step == Step::Movie ? mode == MODE_INTRO :
-                                               (mode == MODE_BOOT || mode == ASK_INTRO);
+  const bool waiting =
+      s_step == Step::Movie ? mode == MODE_INTRO : (mode == MODE_BOOT || mode == ASK_INTRO);
   if (waiting && s_frames < SKIP_INTRO_LIMIT)
   {
     // Press and let go, because the game looks for new presses.
@@ -405,7 +439,8 @@ bool Give(Core::System& system, Gift gift)
     for (u32 i = 0; i < 9; ++i)
     {
       for (u32 recipe = 0; recipe < 24; ++recipe)
-        MMU::HostWrite<u8>(guard, 8, *save + SAVE_MEMBERS + i * SAVE_MEMBER_SIZE + COOKING + recipe);
+        MMU::HostWrite<u8>(guard, 8,
+                           *save + SAVE_MEMBERS + i * SAVE_MEMBER_SIZE + COOKING + recipe);
     }
     return true;
   }
@@ -456,7 +491,8 @@ namespace
 u8* Ram(const CPUState& cpu, u32 address, u32 size)
 {
   const u32 offset = address - 0x80000000u;
-  return cpu.ram && cpu.ram_size >= size && offset <= cpu.ram_size - size ? cpu.ram + offset : nullptr;
+  return cpu.ram && cpu.ram_size >= size && offset <= cpu.ram_size - size ? cpu.ram + offset :
+                                                                            nullptr;
 }
 
 float LoadFloat(const u8* at)

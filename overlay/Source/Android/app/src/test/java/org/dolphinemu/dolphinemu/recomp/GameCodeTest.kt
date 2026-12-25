@@ -4,6 +4,8 @@ package org.dolphinemu.dolphinemu.recomp
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
@@ -57,6 +59,30 @@ class GameCodeTest {
         } finally {
             folder.deleteRecursively()
         }
+    }
+
+    @Test
+    fun updatesKeepTheBuiltGame() {
+        val root = Files.createTempDirectory("gamecode").toFile()
+        fun game(version: String) = File(root, "$version/gGQSEAF_recomp.so")
+        fun build(version: String) = game(version).apply { parentFile!!.mkdirs() }.writeText(version)
+        DeviceBuild.keepEarlier(root, listOf("new", "older"))
+        DeviceBuild.keepEarlier(root, emptyList())
+        assertTrue(root.list()!!.isEmpty())
+        build("unknown")
+        DeviceBuild.keepEarlier(root, listOf("new", "older"))
+        assertFalse(game("new").exists())
+        build("older")
+        File(root, "new").mkdirs() // left by a build that was cut off
+        File(root, "new/places.txt").writeText("unfinished")
+        DeviceBuild.keepEarlier(root, listOf("new", "oldest", "older"))
+        assertEquals("older", game("new").readText())
+        assertEquals(setOf("unknown", "new"), root.list()!!.toSet())
+        assertEquals(listOf("gGQSEAF_recomp.so"), File(root, "new").list()!!.toList())
+        build("older") // a game of this version's own is never replaced
+        DeviceBuild.keepEarlier(root, listOf("new", "older"))
+        assertTrue(game("older").exists())
+        root.deleteRecursively()
     }
 
     @Test

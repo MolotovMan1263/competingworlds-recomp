@@ -21,7 +21,7 @@ Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to
 - A launcher for PC with disc setup, display settings, button mapping, bonuses and cheats
 - An Android launcher with its own art: saves with export and import, button mapping, save backups
 - Optional Grade Shop bonuses from the start, cheats, fast forward, intro skip
-- A save editor: weapons and the power of the Fell Arms, armor and accessories, items, Gald, Grade, affection and cooking
+- A save editor: weapons and the power of the Fell Arms, armor and accessories, items, Gald, Grade, affection, cooking, titles and mystic artes
 - Press Start to skip any movie, including the narration of a new game
 - Use an HD texture pack that you downloaded
 - On dual-screen Android devices: a live map, party and enemy HP on the lower screen
@@ -33,13 +33,14 @@ On PC the settings are in the launcher, and you change them before you play. On 
 Both downloads are under [Releases](../../releases). Neither contains anything from the game.
 
 **Windows:** unpack the zip and start `CompetingWorlds.exe`. Choose both discs (`.iso`, USA version) under **Discs**, select
-**Build the game**, then press **Play**. The build is done once and took 11 minutes on a fast PC. Nothing else has to be
+**Build the game**, then press **Play**. The build is done once and took 4 minutes on a fast PC. Nothing else has to be
 installed. It needs 64-bit Windows 10 or 11, a graphics card with Vulkan and 2 GB of free space. Windows may warn about an
 unknown publisher, because the program isn't signed. Settings and saves are in `%LOCALAPPDATA%\CompetingWorlds`.
 
 **Android:** install the APK and choose the folder with your two discs (ISO or RVZ, USA
-version). The app builds the game from them once, on the device. That took about 15 minutes on an Odin 2 Portal, so keep
-the app open and the device on its charger. It needs a 64-bit ARM device with Android 10 or newer.
+version). The app builds the game from them once, on the device. That took about 15 minutes on an Odin 2 Portal with 0.5.1,
+and should take much less since 0.6.0. Keep the app open and the device on its charger. It needs a 64-bit ARM device with
+Android 10 or newer.
 
 ## What you need to build it yourself
 
@@ -75,8 +76,16 @@ the gamepad that was last used in the launcher, so switch it on before you press
 F11 or Alt+Enter switches full screen, and Esc leaves it. Close the window to end the game.
 
 **Saves** imports and exports `.gci` files, the format Dolphin uses, and can go back to the last versions of each slot.
-Choose a slot and then **Edit** to change weapons, the power of the Fell Arms, armor, accessories, items, Gald, Grade, affection and cooking. Close the game first. The save as it was becomes an older version of the slot.
+Choose a slot and then **Edit** to change weapons, the power of the Fell Arms, armor, accessories, items, Gald, Grade, affection, cooking, titles and mystic artes. Close the game first. The save as it was becomes an older version of the slot.
 Items of the story and story progress can't be edited, because that could break a save.
+
+**Titles** unlocks titles and chooses who wears which. Three of them change the costume (one for Kratos), and most of the others add
+something at each level-up while they are worn. Some scenes give titles, and may play differently if someone already has theirs.
+
+**Mystic artes** puts the hidden artes of Lloyd, Colette, Genis and Raine into the game's **Tech** menu. Set the character to Manual or
+Semi-auto there and choose a button. They work without the usual conditions, but cost 66 to 150 TP, and characters that the computer
+plays may use them too: **Auto ON/OFF** in the Tech menu decides that. Colette's has no name in the game (`-????-`) and also harms your
+party.
  Settings and saves are in `C:\tw\user`. Leave the disc 2 ISO where it is, the game reads it from there.
 
 ## HD textures
@@ -155,7 +164,8 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
   builds in the background. The change for slow storage was measured on a PC with a slowed-down disc: entering a place went from
   nine short stops to none caused by the disc. On the Odin it was only judged by eye.
 - **Building on the device:** the app's steps, with the same compiler version, build the whole game on a PC (9 minutes).
-  It took about 15 minutes on an Odin 2 Portal and under 20 on an AYN Thor.
+  With 0.5.1 it took about 15 minutes on an Odin 2 Portal and under 20 on an AYN Thor. Since 0.6.0, compiling takes less
+  than half as long on a PC. That hasn't been timed on a handheld yet: the app writes the time into `build-time.txt` in its folder.
 - **Not tested:** other regions (they won't work), Linux and macOS (the build script is for Windows).
 
 ## How it works

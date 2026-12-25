@@ -12,9 +12,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
+import org.dolphinemu.dolphinemu.recomp.DeviceBuild
 import java.io.IOException
 import java.io.InputStream
-import org.dolphinemu.dolphinemu.recomp.DeviceBuild
 
 /** Where the party is on the overworld. Positions are in the game's units, 76800 by 57600. */
 data class MapPosition(
@@ -83,6 +83,12 @@ class WorldMapView(context: Context) : View(context) {
     private val map = RectF()
     private val cone = Path()
 
+    private class Label(val text: String, val x: Float, val y: Float)
+
+    private var places = emptyList<Place>()
+    private var labels = emptyList<Label>()
+    private var laidOut: List<Any>? = null // the world, visited places and size that those are for
+
     var position: MapPosition? = null
         set(value) {
             if (field == value) return
@@ -108,9 +114,9 @@ class WorldMapView(context: Context) : View(context) {
         art.window(canvas, frame)
         canvas.drawBitmap(maps.picture(now.world), null, map, paint)
 
-        val places = maps.places.filter { it.world == now.world }
+        layOut(now)
         for (place in places) dot(canvas, place, place.number in now.visited)
-        labels(canvas, now, places.filter { it.number in now.visited })
+        for (label in labels) art.text(canvas, label.text, label.x, label.y, NAME * u, HomeColors.WHITE, shadow = true)
         places.firstOrNull { it.number == now.next and 0xFF && now.next != 0 }?.let { goal(canvas, it) }
         party(canvas, now)
 
@@ -127,13 +133,22 @@ class WorldMapView(context: Context) : View(context) {
         canvas.drawCircle(screenX(place.x), screenY(place.y), 2.8f * u, paint)
     }
 
+    /** The party moves several times a second, but the names stay where they are. */
+    private fun layOut(now: MapPosition) {
+        val wanted = listOf(now.world, now.visited, width, height)
+        if (laidOut == wanted) return
+        laidOut = wanted
+        places = maps.places.filter { it.world == now.world }
+        labels = labels(now.world, places.filter { it.number in now.visited })
+    }
+
     /** Names where they fit without covering each other. Unvisited places stay a surprise. */
-    private fun labels(canvas: Canvas, now: MapPosition, places: List<Place>) {
+    private fun labels(world: Int, places: List<Place>): List<Label> = buildList {
         val u = art.unit
-        val size = 16 * u
+        val size = NAME * u
         val taken = places.map { RectF(screenX(it.x), screenY(it.y), screenX(it.x), screenY(it.y)).apply { inset(-3 * u, -3 * u) } }
             .toMutableList()
-        taken += RectF(map.left, map.bottom - 34 * u, map.left + 18 * u + art.measure(worldName(now.world), 26 * u), map.bottom)
+        taken += RectF(map.left, map.bottom - 34 * u, map.left + 18 * u + art.measure(worldName(world), 26 * u), map.bottom)
         for (place in places) {
             if (places.any { it.name == place.name && it.number < place.number }) continue
             val x = screenX(place.x)
@@ -145,7 +160,7 @@ class WorldMapView(context: Context) : View(context) {
             ).map { (l, t) -> RectF(l, t, l + w, t + h) }
                 .firstOrNull { map.contains(it) && taken.none { other -> RectF.intersects(it, other) } } ?: continue
             taken += spot
-            art.text(canvas, place.name, spot.left, spot.top - 2 * u, size, HomeColors.WHITE, shadow = true)
+            add(Label(place.name, spot.left, spot.top - 2 * u))
         }
     }
 
@@ -177,6 +192,10 @@ class WorldMapView(context: Context) : View(context) {
         paint.color = 0xFFE02020.toInt()
         canvas.drawCircle(0f, 0f, 4.6f * u, paint)
         canvas.restore()
+    }
+
+    private companion object {
+        const val NAME = 16 // the height of a place's name, in units
     }
 }
 

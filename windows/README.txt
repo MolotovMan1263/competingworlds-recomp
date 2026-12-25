@@ -6,7 +6,7 @@ There is nothing from the game in this folder. You need both of your own discs a
 1. Unpack the whole zip file, then start CompetingWorlds.exe.
    Windows may warn that the publisher is unknown, because the program isn't signed.
 2. Under Discs, choose both ISOs, then select "Build the game". This is done once.
-   It took 11 minutes on a fast PC and needs 2 GB of free space. If you stop it, it goes on where it was.
+   It took 4 minutes on a fast PC and needs 2 GB of free space. If you stop it, it goes on where it was.
 3. Press Play. F11 or Alt+Enter switches full screen while you play.
 
 Settings, saves and the finished game code are in %LOCALAPPDATA%\CompetingWorlds, so you can replace

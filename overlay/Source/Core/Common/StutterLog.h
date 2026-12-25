@@ -63,8 +63,8 @@ public:
   ~Timer()
   {
     const auto time = std::chrono::steady_clock::now() - m_start;
-    m_tally.microseconds += static_cast<u32>(
-        std::chrono::duration_cast<std::chrono::microseconds>(time).count());
+    m_tally.microseconds +=
+        static_cast<u32>(std::chrono::duration_cast<std::chrono::microseconds>(time).count());
     ++m_tally.count;
   }
   Timer(const Timer&) = delete;
@@ -86,7 +86,8 @@ inline void OnDiscRead(u32 bytes, u64 microseconds, bool last)
   if (!last)
     return;
   if (s_longest >= 50000 && s_longest < 60000000)
-    Write("the disc took %.0f ms for %u KB (%u parts)", s_longest / 1000.0, s_bytes / 1024, s_parts);
+    Write("the disc took %.0f ms for %u KB (%u parts)", s_longest / 1000.0, s_bytes / 1024,
+          s_parts);
   s_bytes = s_parts = 0;
   s_longest = 0;
 }

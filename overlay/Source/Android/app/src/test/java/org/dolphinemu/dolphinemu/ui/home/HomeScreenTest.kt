@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -54,6 +55,8 @@ class HomeScreenTest {
         override fun openGrade() { calls += "grade" }
         override fun openAffection() { calls += "affection" }
         override fun openCooking() { calls += "cooking" }
+        override fun openTitles() { calls += "titles" }
+        override fun openMystic() { calls += "mystic" }
         override fun setAwake(on: Boolean) { calls += "awake $on" }
         override fun startBuild() { calls += "build" }
         override fun stopBuild() { calls += "stop" }
@@ -444,6 +447,10 @@ class HomeScreenTest {
         assertTrue(File(card, "AF-GQSE-TOS_000.gci").readBytes().contentEquals(original))
         assertEquals(1, card.listFiles()!!.size)
         assertTrue(SaveBackup.list(old).first().file.readBytes().contentEquals(changed))
+        // The slot's file may have another name by now. There can only be one for each slot.
+        File(card, "AF-GQSE-TOS_000.gci").renameTo(File(card, "mine.gci"))
+        backups.last().restore(card)
+        assertEquals(listOf("mine.gci"), card.list()!!.toList())
         root.deleteRecursively()
     }
 
@@ -557,17 +564,19 @@ class HomeScreenTest {
 
     @Test
     fun editPage() {
-        val state = ready.copy(edit = EditState(2, SaveItems.MOST_GALD, SaveItems.MOST_GRADE, 9), weapons = WeaponState(2, List(9) { 154 }, List(9) { 0 }, false))
+        val state = ready.copy(edit = EditState(2, SaveItems.MOST_GALD, SaveItems.MOST_GRADE, 9, 4, 157), weapons = WeaponState(2, List(9) { 154 }, List(9) { 0 }, false))
         val view = home(state)
         view.show(HomeSection.EDIT)
         layOut(view)
         assertEquals("weapons", view.findFocus()?.tag)
         shoot(view, "12-edit")
-        val wanted = listOf("gear", "items", "gald", "grade", "affection", "cooking")
+        val wanted = listOf("gear", "items", "gald", "grade", "affection", "cooking", "titles", "mystic")
         for (tag in wanted) {
             view.press(View.FOCUS_DOWN)
-            assertEquals(tag, view.findFocus()?.tag)
-            view.findFocus().performClick()
+            val row = view.findFocus()
+            assertEquals(tag, row?.tag)
+            assertTrue(row.height >= 60 && row.bottom <= (row.parent as View).height)
+            row.performClick()
         }
         assertEquals(wanted, calls)
         view.show(HomeSection.WEAPONS)
@@ -599,9 +608,13 @@ class HomeScreenTest {
                 "grade" -> SaveItems.setGrade(save, a)
                 "affection" -> SaveItems.setAffection(save, a, b)
                 "cook" -> SaveItems.master(save, listOf(a))
+                "title" -> SaveItems.setTitle(save, SaveItems.titles[a].first { it.number == b })
+                "titles" -> SaveItems.unlockTitles(save)
+                "mystic" -> SaveItems.setMystic(save, SaveItems.mysticArtes[a], b == 1)
                 else -> error(line)
             }
             assertEquals(line, parts[5], hash(made))
+            if (parts[1] == "title") assertEquals(parts[6], SaveItems.titles[a].first { it.number == b }.let { "${it.name}: ${it.about}" })
             if (parts[1] == "wear") assertEquals(parts[6], SaveItems.name(c) + ": " + SaveItems.about(c))
         }
         println("items compared: ${lines.size}")
@@ -615,6 +628,11 @@ class HomeScreenTest {
         assertEquals(0, SaveItems.count(before, 1))
         assertEquals(SaveItems.MOST_GALD, SaveItems.gald(SaveItems.setGald(before, Int.MAX_VALUE)))
         assertEquals(24, SaveItems.mastered(SaveItems.master(before, listOf(4)), 4))
+        for (one in SaveItems.mysticArtes) {
+            val on = SaveItems.setMystic(before, one, true)
+            assertEquals(listOf(one), SaveItems.mysticArtes.filter { SaveItems.mystic(on, it) })
+            assertArrayEquals(before, SaveItems.setMystic(on, one, false))
+        }
         assertTrue(runCatching { SaveItems.setAffection(before, 0, 5) }.isFailure)
         assertTrue(runCatching { SaveItems.wear(before, 0, GearSlot.ARMOR, 291) }.isFailure) // Colette's
         assertEquals("+10% attack", SaveItems.about(418))
@@ -946,6 +964,7 @@ class HomeScreenTest {
             "none" to TextureState(), "looking" to TextureState(looking = true),
             "chosen" to TextureState("GQS", 12345, on = true),
             "gone" to TextureState("", 12345, on = true, gone = true),
+            "percent" to TextureState("100% HD", 12345, on = true),
             "long" to TextureState("Tales-of-Symphonia-GQS_v0.96 with 4K backgrounds", 123456, on = true)
         )
         for ((name, textures) in states) {

@@ -39,7 +39,7 @@ KEYS = {"Up": "UP", "Down": "DOWN", "Left": "LEFT", "Right": "RIGHT", "Return": 
 LONGEST = 12  # entries in a column, before a list gets pages
 # Where Back leads from pages that aren't opened from the home screen.
 BACK = {"textures": "display", "slot": "saves", "edit": "slot", "weapons": "edit", "weapon": "weapons", "power": "weapon", "gear": "edit",
-        "worn": "gear", "piece": "worn", "items": "edit", "kind": "items", "affection": "edit", "cooking": "edit"}
+        "worn": "gear", "piece": "worn", "items": "edit", "kind": "items", "affection": "edit", "cooking": "edit", "titles": "edit", "title": "titles", "mystic": "edit"}
 EDITS = {"number", *BACK} - {"textures", "slot"}  # pages that need the save in the open slot
 PAD_COMMANDS = {"Button A": "act", "Button B": "back", "Pad N": "up", "Pad S": "down", "Pad W": "left", "Pad E": "right",
                 "Left Y+": "up", "Left Y-": "down", "Left X-": "left", "Left X+": "right"}
@@ -203,7 +203,7 @@ class Launcher:
         elif self.built:
             rows.append(Row("Build again", "Ready to play", self.start_build, "Only needed after an update. Finished parts are kept."))
         else:
-            rows.append(Row("Build the game", act=self.start_build, hint="Done once. " + ("It takes 10 minutes or more, and 2 GB on this drive." if KIT else
+            rows.append(Row("Build the game", act=self.start_build, hint="Done once. " + ("It takes 4 minutes or more, and 2 GB on this drive." if KIT else
                                                         "It takes a long time and about 10 GB on this drive.")))
         return "Discs", rows
 
@@ -316,6 +316,7 @@ class Launcher:
     def page_edit(self):
         data = self.save_data()
         cooks = sum(items.mastered(data, who) == items.RECIPES for who in range(9))
+        owned = sum(self.owned(data, who) for who in range(9))
         return f"Edit slot {self.slot}", [
             Row("Weapons", act=lambda: self.go("weapons"), hint="Give anyone any weapon they can use, and set the power of the Fell Arms."),
             Row("Gear", act=lambda: self.go("gear"), hint="Armor, head, arms and two accessories for each character."),
@@ -328,7 +329,11 @@ class Launcher:
                 (0, 100, 500, 1000, 2500, 5000, items.MOST_GRADE // 100), items.MOST_GRADE // 100)),
                 "For the Grade Shop, which opens after you finish the game."),
             Row("Affection", act=lambda: self.go("affection"), hint="How much each of the others likes Lloyd. It changes some scenes."),
-            Row("Cooking", f"{cooks} of 9 are masters", lambda: self.go("cooking"), "Master every recipe. You still have to find the recipes in the game.")]
+            Row("Cooking", f"{cooks} of 9 are masters", lambda: self.go("cooking"), "Master every recipe. You still have to find the recipes in the game."),
+            Row("Titles", f"{owned} of {sum(map(len, items.TITLES))}", lambda: self.go("titles"),
+                "Unlock titles and choose who wears which. Some change the costume, and most add something at each level-up."),
+            Row("Mystic artes", f"{sum(items.mystic(data, who) for who in items.MYSTIC)} of {len(items.MYSTIC)} on", lambda: self.go("mystic"),
+                "Puts the hidden artes into the game's Tech menu, where you can choose a button for them.")]
 
     def page_gear(self):
         data = self.save_data()
@@ -395,6 +400,39 @@ class Launcher:
             Row("Everyone", act=master(range(9), "Everyone has mastered every recipe."), hint="Masters every recipe for all nine characters."),
             *(Row(person, f"{items.mastered(data, who)} of {items.RECIPES}", master([who], f"{person} has mastered every recipe."),
                   "Mastered recipes. Choose to master all of them.") for who, person in enumerate(items.PEOPLE))]
+
+    @staticmethod
+    def owned(data, who):
+        return sum(items.owns(data, who, number) for number in items.TITLES[who])
+
+    def page_titles(self):
+        data = self.save_data()
+
+        def worn(who):
+            return items.TITLES[who].get(items.title(data, who), ("None",))[0]
+        return f"Titles in slot {self.slot}", [
+            Row("Unlock all", act=lambda: self.change(lambda now: items.unlock_titles(now, range(9)), "Everyone has all of their titles."),
+                hint="Gives everyone all of their titles. They keep wearing the ones they wear."),
+            *(Row(person, worn(who), lambda who=who: self.open_titles(who), f"Has {self.owned(data, who)} of {len(items.TITLES[who])} titles.")
+              for who, person in enumerate(items.PEOPLE))]
+
+    def page_title(self):
+        data, who = self.save_data(), self.who
+        person, now = items.PEOPLE[who], items.title(data, who)
+        return f"{person}'s title", [
+            Row(title, "Worn" if number == now else "Unlocked" if items.owns(data, who, number) else "",
+                lambda number=number, title=title: self.change(lambda old: items.set_title(old, who, number), f"{person} wears {title}."),
+                f"{items.about_title(who, number)}.", "gold" if number == now else "teal") for number, (title, _) in items.TITLES[who].items()]
+
+    def page_mystic(self):
+        data = self.save_data()
+        rows = []
+        for who, (arte, *_) in items.MYSTIC.items():
+            person, on = items.PEOPLE[who], items.mystic(data, who)
+            done = f"{person}: {arte} is off." if on else f"{person}: choose a button for {arte} in the game's Tech menu."
+            rows.append(Row(f"{person}: {arte}", "On" if on else "Off", lambda who=who, on=on, done=done: self.change(lambda now: items.set_mystic(now, who, not on), done),
+                            "Turning it off also takes it off its buttons." if on else "On: it is in the Tech menu and works without the usual conditions, but costs its TP." + (" It also harms your party." if who == 1 else "")))
+        return f"Mystic artes in slot {self.slot}", rows
 
     def page_number(self):
         number = self.number
@@ -498,7 +536,7 @@ class Launcher:
             kinds = list(items.BAG)
             self.at = {"weapon": self.who, "power": len(weapons.KINDS[self.who]), "worn": self.who, "piece": self.place,
                        "kind": kinds.index(self.kind) if self.kind in kinds else 0, "edit": 2,
-                       "gear": 1, "items": 2, "affection": 5, "cooking": 6}.get(left, 0)
+                       "gear": 1, "items": 2, "affection": 5, "cooking": 6, "titles": 7, "title": self.who + 1, "mystic": 8}.get(left, 0)
             if left == "number":
                 self.at = self.came_from
             self.draw()
@@ -735,6 +773,13 @@ class Launcher:
     def open_gear(self, who):
         self.who = who
         self.go("worn")
+
+    def open_titles(self, who):
+        self.who = who
+        self.go("title")
+        now = items.title(self.save_data(), who)
+        self.at = next((i for i, number in enumerate(items.TITLES[who]) if number == now), 0)
+        self.draw()
 
     def open_place(self, place):
         self.place = place

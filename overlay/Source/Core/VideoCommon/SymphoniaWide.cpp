@@ -19,7 +19,8 @@ namespace Symphonia
 {
 namespace
 {
-// Width of the original picture, and the horizontal scale of a projection that shows 853 of that unit.
+// Width of the original picture, and the horizontal scale of a projection that shows 853 of that
+// unit.
 constexpr float WIDTH = 640.0f;
 constexpr float WIDE_SCALE = 2.0f / 853.3333f;
 
@@ -72,8 +73,8 @@ void WidenSheets(const VertexLoaderBase* loader, OpcodeDecoder::Primitive primit
   const bool quads = primitive == GX_DRAW_QUADS || primitive == GX_DRAW_QUADS_2;
   const bool lines = primitive == GX_DRAW_LINES;
   const bool shard = primitive == GX_DRAW_TRIANGLE_STRIP && count == 3;
-  if (!quads && !lines && !shard && !(count == 4 && (primitive == GX_DRAW_TRIANGLE_STRIP ||
-                                 primitive == GX_DRAW_TRIANGLE_FAN)))
+  if (!quads && !lines && !shard &&
+      !(count == 4 && (primitive == GX_DRAW_TRIANGLE_STRIP || primitive == GX_DRAW_TRIANGLE_FAN)))
   {
     return;
   }
@@ -92,15 +93,16 @@ void WidenSheets(const VertexLoaderBase* loader, OpcodeDecoder::Primitive primit
 
   if (shard)
   {
-    // The picture that breaks when a battle starts: single triangles, each with its part of a copy of
-    // the whole screen.
+    // The picture that breaks when a battle starts: single triangles, each with its part of a copy
+    // of the whole screen.
     const auto& uv = decl.texcoords[0];
     if (!textured || !IsScreenCopy(texture) || unit.texImage0.width + 1 < WIDTH || !uv.enable ||
         uv.type != ComponentFormat::Float)
     {
       return;
     }
-    // The game spreads them over 640, but divides by the wide width to find their part of the picture.
+    // The game spreads them over 640, but divides by the wide width to find their part of the
+    // picture.
     const float wider = (right - left) / WIDTH;
     for (int i = 0; i < 3; ++i)
     {
@@ -118,7 +120,8 @@ void WidenSheets(const VertexLoaderBase* loader, OpcodeDecoder::Primitive primit
 
   if (lines)
   {
-    // The fade after a battle: plain level lines that grow from one edge of the picture to the other.
+    // The fade after a battle: plain level lines that grow from one edge of the picture to the
+    // other.
     for (int first = 0; first + 2 <= count; first += 2)
     {
       u8* const line = vertices + first * decl.stride;
@@ -126,7 +129,8 @@ void WidenSheets(const VertexLoaderBase* loader, OpcodeDecoder::Primitive primit
       for (int i = 0; i < 2; ++i)
         std::memcpy(at[i].data(), line + i * decl.stride + decl.position.offset, sizeof(at[i]));
       const float a = m[0] * at[0][0] + m[3], b = m[0] * at[1][0] + m[3];
-      const bool from_edge = std::abs(std::min(a, b)) <= 1.0f || std::abs(std::max(a, b) - WIDTH) <= 1.0f;
+      const bool from_edge =
+          std::abs(std::min(a, b)) <= 1.0f || std::abs(std::max(a, b) - WIDTH) <= 1.0f;
       if (at[0][1] != at[1][1] || !from_edge || (textured && !IsOneSpot(decl, line, 2)))
         continue;
       for (int i = 0; i < 2; ++i)
@@ -144,7 +148,8 @@ void WidenSheets(const VertexLoaderBase* loader, OpcodeDecoder::Primitive primit
     std::array<float, 4> x;
     for (int i = 0; i < 4; ++i)
     {
-      std::memcpy(&x[i], vertices + (first + i) * decl.stride + decl.position.offset, sizeof(float));
+      std::memcpy(&x[i], vertices + (first + i) * decl.stride + decl.position.offset,
+                  sizeof(float));
       x[i] = m[0] * x[i] + m[3];
     }
     const auto [lo, hi] = std::minmax_element(x.begin(), x.end());
@@ -162,10 +167,11 @@ void WidenSheets(const VertexLoaderBase* loader, OpcodeDecoder::Primitive primit
       for (int i = 0; i < 4; ++i)
         std::memcpy(&y[i], vertices + (first + i) * decl.stride + decl.position.offset + 4, 4);
       char s[200];
-      std::snprintf(s, sizeof(s), "[2d] %s x %.0f..%.0f y %.0f..%.0f tex %d %08x %dx%d proj %.2f n %d",
-                    widen ? "WIDEN" : "keep ", *lo, *hi, *std::min_element(y.begin(), y.end()),
-                    *std::max_element(y.begin(), y.end()), int(textured), texture,
-                    int(image.width) + 1, int(image.height) + 1, projection.rawProjection[1], count);
+      std::snprintf(
+          s, sizeof(s), "[2d] %s x %.0f..%.0f y %.0f..%.0f tex %d %08x %dx%d proj %.2f n %d",
+          widen ? "WIDEN" : "keep ", *lo, *hi, *std::min_element(y.begin(), y.end()),
+          *std::max_element(y.begin(), y.end()), int(textured), texture, int(image.width) + 1,
+          int(image.height) + 1, projection.rawProjection[1], count);
       static std::set<std::string> seen;
       if (seen.size() < 3000 && seen.insert(s).second)
         std::fprintf(stderr, "%s\n", s);
@@ -179,7 +185,8 @@ void WidenSheets(const VertexLoaderBase* loader, OpcodeDecoder::Primitive primit
         continue;
       const float edge = x[i] == old_lo ? std::min(left, old_lo) : std::max(right, old_hi);
       const float value = (edge - m[3]) / m[0];
-      std::memcpy(vertices + (first + i) * decl.stride + decl.position.offset, &value, sizeof(float));
+      std::memcpy(vertices + (first + i) * decl.stride + decl.position.offset, &value,
+                  sizeof(float));
     }
   }
 }

@@ -251,6 +251,44 @@ class HomeActivityTest {
     }
 
     @Test
+    fun titles() {
+        edit()
+        open("titles")
+        assertEquals(10, lines.size)
+        pick("Colette")
+        val maid = SaveItems.titles[1].first { it.name == "Maid" }
+        pick("Maid")
+        assertArrayEquals(SaveItems.setTitle(before, maid), file.readBytes())
+        assertTrue(lines[2].startsWith("Colette: Maid, has "))
+        pick("Unlock all")
+        assertArrayEquals(SaveItems.unlockTitles(SaveItems.setTitle(before, maid)), file.readBytes())
+        assertEquals("Colette: Maid, has 21 of 21", lines[2])
+        pick("Colette")
+        back()
+        assertEquals(10, lines.size)
+        back()
+        assertNull(dialog)
+        tagged("titles")
+    }
+
+    @Test
+    fun mystic() {
+        edit()
+        open("mystic")
+        assertEquals(SaveItems.mysticArtes.size, lines.size)
+        pick("Genis")
+        assertEquals("Genis: Indignation Judgment, on", lines[2])
+        val genis = SaveItems.mysticArtes[2]
+        assertArrayEquals(SaveItems.setMystic(before, genis, true), file.readBytes())
+        pick("Genis")
+        assertEquals("Genis: Indignation Judgment, off", lines[2])
+        assertArrayEquals(before, file.readBytes())
+        back()
+        assertNull(dialog)
+        tagged("mystic")
+    }
+
+    @Test
     fun weapons() {
         edit()
         open("weapons")

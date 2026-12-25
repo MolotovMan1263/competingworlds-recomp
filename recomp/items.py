@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The rest of a save: gear, the bag, money, Grade, affection and cooking. weapons.py has the weapons.
+"""The rest of a save: gear, the bag, money, Grade, affection, cooking, titles and mystic artes. weapons.py has the weapons.
 Works on the bytes of a .gci file and never touches the disk. The app's SaveItems.kt does the same.
 """
 import re
@@ -101,6 +101,52 @@ _BAG = {
 }
 
 
+# Each character's titles in the game's order, so that the first is number 1. The empty ones were never used.
+# The numbers are what a level-up adds while the title is worn: HP and TP, and then in tenths strength, defense,
+# intelligence, evasion and accuracy, as far as they aren't 0.
+_TITLES = """
+Swordsman|Drifting Swordsman 1 0 2 2|Eternal Swordsman 7 0 7 6 0 0 6|Gourmet King 0 0 0 5 4 5|Nobleman|Arrgh, Me Hearties|Beach Boy|
+Gentle Idealist 0 1 0 4 4|Peeping Tom 0 0 0 0 5 5|Midlife Crisis 0 1 0 0 6|||Sword of Swords 4 3 4 4 4 4 4|
+Tactical Leader 0 3 0 0 5 5 5|Grand Swordsman 4 0 4 3|Master Swordsman 5 0 5 4 0 0 4|Holy Sword 0 0 0 10 0 10|
+Combo Newbie 0 0 3 0 0 0 2|Comboist 0 1 4 0 0 0 4|Combo Expert 6 2 6 0 0 0 2|Combo Master 0 5 0 0 0 0 10|Tetra Slash 2 0 2|
+Brave Soul 5 0 5 4 0 5|Lone General 0 0 0 2 0 3|Boorish General 0 1 0 0 3|Gung Ho 6 2 0 5|Eternal Apprentice 3 0 2 2 0 4 3|
+Berserker 10 0 10 0 0 0 6
+#
+Fledgling Chosen|Spiritua Reborn 4 0 5 0 0 3|Klutz 1 0 1 0 0 0 2|Charismatic Chef 0 0 0 5 4 5|Fair Lady|Maid|Mermaid|
+Ill-fated Girl 3 0 0 3|Dog Lover 0 0 0 0 4 4 4|Ironing Board 5 0 0 4|Turbo Waitress 0 0 0 2 2|Super Girl 4 3 4 4 4 4 4|
+Chosen 0 2 0 0 3 0 2|Tiny Angel 0 0 4 0 4 0 3|Angelic Maiden 10 0 0 10|Little Pickpocket 6 0 6 6|Oblivious 3|
+Single-minded 0 1 0 0 0 0 2|Self-control 0 0 0 1 1|Don't Run! 0 1 0 0 0 1|Friendship First 3 3 3 3 3 3 3
+#
+Magic User|Honor Roll 0 0 0 0 1 0 1|Friend 0 0 4 3|Little Chef 0 0 0 5 4 5|Easter Sunday|Katz Katz Katz|Beach Comber|
+Brotherly Love 1 0 0 1|Item Collector 10 0 10|Figurine Collector 0 0 10 10|Strategist 2 0 3|Ultimate Kid 4 3 4 4 4 4 4|
+Mana Master 0 3 0 0 5 2 2|Sorcerer 2 1 0 0 0 0 1|Warlock 3 2 0 0 1 0 2|Experimental 1 0 1 0 0 0 3|Study Harder! 0 0 0 0 0 2 2|
+Dependent 0 0 0 1 1|Magic Cycle 0 1 0 0 2|I Hate Gels! 3 1 3 3 3 3 3
+#
+Teacher|Archeological Mania 0 1 0 0 2|Grand Healer 0 1 2 2|Passable Chef? 0 0 0 5 4 5|Glamorous Beauty|Maiden|No, Not the Sun!|
+Sisterly Love 0 0 1 0 0 0 1|Monster Collector 0 3 0 0 10|Gladiator Queen 4 3 4 4 4 4 4|Researcher 2 0 0 0 3|Professor 4 0 8 0 4 2|
+Wisewoman 10 0 0 0 10|Item Keeper 0 0 0 3 0 3|Crimson Rose 0 0 0 0 4 4|Never Say Never 5 0 0 4|Survivor 2 1 2 2 2 2 2
+#
+Mysterious Assassin|Summoner 0 1 0 0 3|Elemental Summoner 0 2 0 0 4 0 3|Master Summoner 0 3 0 0 5 0 4|You Look Great!|Successor|
+Queen of the Beach|Master Cook 0 0 0 5 4 5|Treasure Hunter 0 0 5 5 10|WOW!|Rose of Battle 4 3 4 4 4 4 4|Acrobat 2 0 3 2|
+Ultimate Summoner 10 0 0 10|Chicken 0 1 0 0 2 3|Indecisive 1 0 0 2|Party Comboist 0 0 2 0 0 0 2|Combo Conductor 1 0 3 0 0 0 3
+#
+Magic Swordsman|Princess Guard 0 0 4 3|Gigolo 2 1 2 2 2 2 2|Gourmet Prince 0 0 0 5 4 5|Narcissist|Masked Swordsman|Pickup Artist|
+Idiot Chosen 0 0 3 0 0 3|Grand Champion 4 3 4 4 4 4 4|Gleaming Knight 3 2 2 0 1|Elegant Swordsman 10 0 0 10|Tetra Slash 2 0 2|
+Casanova 0 0 0 2 2 2|Gilgamesh 8 1 8 8|Commander-in-Chief 0 1 0 0 3|Loudmouth 0 0 0 0 3 2 2
+#
+Taciturn Girl|Mature Kid 7 2 0 0 0 0 3|Empty Soul 4 3 4 4 4 4 4|Master Chef 0 0 0 5 4 5|Little Madam|Dream Traveler|First-timer at Sea|
+Paw Mania 0 1 0 0 5|Deadly Flower 3 2 3 3 3 3 3|Axman 2 1 0 3|Bursting Girl 10 0 10|Fragile Shield 2 0 0 3|Lone Girl 0 0 0 2 2 2|
+Associate 0 0 0 3 3|Hunter 0 0 3 0 0 0 2
+#
+Convict|El Presidente 0 0 5 5 4|Eternal Sinner 0 2 0 0 0 5 5|True Chef 0 0 0 5 4 5|Dandy|God of The Kitchen|Swimmer|
+Paw Dandy 0 1 0 0 5|King of the Coliseum 4 2 4 4 4 4 4|Battle Artist 5 0 5 0 0 0 4|Perfect Battler 10 0 10|Testosterone 0 0 0 0 4 4|
+Potion King 0 0 3 3 0 0 3|Way of the Jungle 4 0 0 3 0 3|Pratfall King 2 0 0 4 0 4
+#
+Mercenary|Traitor 0 2 0 2 2|Dad 0 0 0 0 3 3 3|Gourmet Master 0 0 0 5 4 5|Judgment|Conqueror 4 3 4 4 4 4 4|Magic Swordsman 2 1 0 0 1|
+Battle God 3 0 2 0 1|War God 10 0 0 0 10 0 5|Tetra Slash 2 0 2
+"""
+
+
 class Gear:
     def __init__(self, row):
         number, mask, self.name, numbers = re.fullmatch(r"(\d+) ([0-9a-f]+) (.+?)((?: -?\d+)*)", row).groups()
@@ -128,10 +174,20 @@ _SHARES = ((0x2A, (0x3A, 0x3C, 0x3E), 1000), (0x2C, (0x40,), 1000), (0x26, (0x36
            (0x2E, (0x42,), 1000), (0x30, (0x44,), 1000), (0x32, (0x46,), 1000), (0x34, (0x48,), 1000))
 # Strong, Tough, Sharp-eyed, Dodge, Vitality, Spirit, Lucky and Magical: which of the above, and the percentage.
 _EX_SKILLS = {1: (0, 5), 2: (1, 5), 4: (5, 10), 5: (6, 5), 7: (2, 5), 10: (3, 5), 19: (4, 10), 23: (7, 5)}
+# Characters with a mystic arte: its name, its number, and its place in the game's list of this character's artes.
+MYSTIC = {0: ("Falcon's Crest", 228, 34), 1: ("-????-", 251, 30), 2: ("Indignation Judgment", 248, 36), 3: ("Sacred Light", 222, 25)}
+# For each character: the number of a title, and then its name and numbers.
+TITLES = [{i: (row[1], [int(n) for n in row[2].split()]) for i, text in enumerate(_rows(one), 1) if (row := re.fullmatch(r"(.+?)((?: \d+)*)", text))}
+          for one in _TITLES.split("#")]
+COSTUMES = [{5: 1, 6: 2, 7: 4}] * 8 + [{5: 1}]  # titles that change the costume, and to which one
+_TITLE_STATS = "max HP", "max TP", "strength", "defense", "intelligence", "evasion", "accuracy"
 PERCENT_TEXT = {_ATTACK: "attack", _DEFENSE: "defense", _HP: "max HP", _TP: "max TP"}
 
 MOST_GALD, MOST_GRADE, MOST_AFFECTION, MASTERED, RECIPES = 99_999_999, 999_999, 9999, 8, 24
 _SAVE, _GRADE, _AFFECTION, _COOKING, _BALANCE = weapons._SAVE, 7976, 0x5A, 0xF4, 0x24
+_LEARNED, _BUTTONS = 0x68, range(0xD8, 0xE4, 2)
+_TITLE, _COSTUME, _OWNED = 0x0E, 0x11, 0x20
+_FLAGS, _VARIABLES = 3229, 8128  # of the story: one bit each, and four bytes each
 _SHOWN = 0x40 + 0x2040  # what the Load screen shows: +0x14 Gald, +0x98 a line for each character
 
 
@@ -270,6 +326,77 @@ def set_affection(data, who, value):
     if who not in range(1, 9):
         raise ValueError("Lloyd has no affection")
     return _changed(data, lambda new: struct.pack_into(">h", new, _member(who) + _AFFECTION, max(0, min(value, MOST_AFFECTION))))
+
+
+def mystic(data, who):
+    """Whether this character's mystic arte is in the game's list of artes, where the player can put it on a button."""
+    return bool(_get(data, "Q", _member(who) + _LEARNED) >> MYSTIC[who][2] & 1)
+
+
+def set_mystic(data, who, on):
+    """The game has these artes in its lists, but never turns them on itself. Off does what its Forget does."""
+    arte, place = MYSTIC[who][1:]
+
+    def change(new):
+        at = _member(who)
+        for mask in range(_LEARNED, _LEARNED + 24, 8):  # learned, seen in the menu, and allowed for the computer
+            bits = _get(new, "Q", at + mask)
+            struct.pack_into(">Q", new, at + mask, bits | 1 << place if on else bits & ~(1 << place))
+        # Others can have it on a shortcut.
+        for button in [_member(other) + button for other in range(len(PEOPLE)) for button in _BUTTONS if not on]:
+            if _get(new, "H", button) == arte:
+                struct.pack_into(">H", new, button, 0)
+    return _changed(data, change)
+
+
+def title(data, who):
+    """The number of the title that this character wears."""
+    return _get(data, "H", _member(who) + _TITLE) & 0xFF
+
+
+def owns(data, who, number):
+    return bool(_get(data, "I", _member(who) + _OWNED) >> number & 1)
+
+
+def about_title(who, number):
+    """What a title does, in a few words."""
+    if number in COSTUMES[who]:
+        return "Changes the costume"
+    adds = [f"+{value if i < 2 else value / 10:g} {stat}" for i, (value, stat) in enumerate(zip(TITLES[who][number][1], _TITLE_STATS)) if value]
+    return ", ".join(adds) + " at each level-up" if adds else "No bonus"
+
+
+def _unlock(new, who, numbers):
+    at = _member(who) + _OWNED
+    struct.pack_into(">I", new, at, _get(new, "I", at) | sum(1 << number for number in numbers))
+
+
+def unlock_titles(data, people):
+    """Gives these characters all of their titles. They keep wearing the one they wear."""
+    def change(new):
+        for who in people:
+            _unlock(new, who, TITLES[who])
+    return _changed(data, change)
+
+
+def set_title(data, who, number):
+    """Unlocks a title and puts it on, with the costume that the game would choose for it."""
+    if number not in TITLES[who]:
+        raise ValueError(f"{PEOPLE[who]} has no title {number}.")
+
+    def change(new):
+        _unlock(new, who, [number])
+        if title(new, who) == number:
+            return
+        if number in COSTUMES[who]:
+            costume = COSTUMES[who][number]
+        else:
+            # The story changes what Colette and Presea normally wear.
+            changed = who == 1 and _get(new, "I", _SAVE + _VARIABLES + 3 * 4) != 0 or who == 6 and not new[_SAVE + _FLAGS + 28 // 8] >> 28 % 8 & 1
+            costume = 3 if changed else 0
+        struct.pack_into(">H", new, _member(who) + _TITLE, who << 8 | number)
+        new[_member(who) + _COSTUME] = costume
+    return _changed(data, change)
 
 
 def mastered(data, who):

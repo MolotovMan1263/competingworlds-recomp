@@ -2,11 +2,8 @@
 
 package org.dolphinemu.dolphinemu.ui.home
 
-import org.dolphinemu.dolphinemu.recomp.DeviceBuild
-import androidx.lifecycle.repeatOnLifecycle
-import androidx.lifecycle.Lifecycle
-import android.content.pm.PackageManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent
@@ -18,7 +15,9 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.PreferenceManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +36,7 @@ import org.dolphinemu.dolphinemu.features.settings.model.StringSetting
 import org.dolphinemu.dolphinemu.features.settings.ui.MenuTag
 import org.dolphinemu.dolphinemu.features.settings.ui.SettingsActivity
 import org.dolphinemu.dolphinemu.model.GameFile
+import org.dolphinemu.dolphinemu.recomp.DeviceBuild
 import org.dolphinemu.dolphinemu.services.GameFileCacheManager
 import org.dolphinemu.dolphinemu.ui.main.MainPresenter
 import org.dolphinemu.dolphinemu.ui.main.MainView
@@ -208,7 +208,9 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
                 saves = saves,
                 edit = edited?.let { save ->
                     val cooks = SaveWeapons.people.indices.count { SaveItems.mastered(save, it) == SaveItems.RECIPES }
-                    EditState(pickedSlot, SaveItems.gald(save), SaveItems.grade(save), cooks)
+                    val mystic = SaveItems.mysticArtes.count { SaveItems.mystic(save, it) }
+                    val titles = SaveItems.titles.flatten().count { SaveItems.owns(save, it) }
+                    EditState(pickedSlot, SaveItems.gald(save), SaveItems.grade(save), cooks, mystic, titles)
                 },
                 weapons = weapons,
                 resolution = IntSetting.GFX_EFB_SCALE.int,
@@ -671,10 +673,45 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
         }
     }
 
+    override fun openTitles() {
+        val save = edited ?: return
+        val names = SaveWeapons.people.mapIndexed { who, name ->
+            val titles = SaveItems.titles[who]
+            val worn = titles.find { it.number == SaveItems.title(save, who) }?.name ?: "None"
+            "$name: $worn, has ${titles.count { SaveItems.owns(save, it) }} of ${titles.size}"
+        }
+        choose("Titles", listOf("Unlock all of them for everyone") + names) { i ->
+            if (i == 0) changeSave(::openTitles, SaveItems::unlockTitles) else openTitles(i - 1)
+        }
+    }
+
+    private fun openTitles(who: Int) {
+        val save = edited ?: return
+        val titles = SaveItems.titles[who]
+        val now = titles.indexOfFirst { it.number == SaveItems.title(save, who) }
+        val names = titles.map { "${it.name}${if (SaveItems.owns(save, it)) "" else " (locked)"}: ${it.about}" }
+        choose("${SaveWeapons.people[who]}'s title", names, now, ::openTitles) { i ->
+            changeSave(::openTitles) { SaveItems.setTitle(it, titles[i]) }
+        }
+    }
+
+    override fun openMystic() {
+        val save = edited ?: return
+        val artes = SaveItems.mysticArtes
+        val names = artes.map { "${SaveWeapons.people[it.who]}: ${it.name}, ${if (SaveItems.mystic(save, it)) "on" else "off"}" }
+        choose("Mystic artes", names) { i ->
+            val on = !SaveItems.mystic(save, artes[i])
+            changeSave({
+                openMystic()
+                if (on) say("Choose a button for it in the game's Tech menu.")
+            }) { SaveItems.setMystic(it, artes[i], on) }
+        }
+    }
+
     override fun openWeapon(who: Int) {
         val now = weapons ?: return
         val choices = SaveWeapons.choices(who)
-        val power = "%,d".format(java.util.Locale.US, now.power[who])
+        val power = number(now.power[who])
         MaterialAlertDialogBuilder(this)
             .setTitle(SaveWeapons.people[who])
             .setSingleChoiceItems(
@@ -692,17 +729,7 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
     /** Normally 1 for each enemy that the character defeats. */
     private fun choosePower(who: Int, now: Int) {
         val steps = listOf(0, 100, 250, 500, 1000, 1500, 2000, 3000, SaveWeapons.MOST_POWER)
-        val names = steps.map { "%,d".format(java.util.Locale.US, it) } + "Type a number"
-        MaterialAlertDialogBuilder(this)
-            .setTitle("${SaveWeapons.people[who]}'s Fell Arm power")
-            .setSingleChoiceItems(names.toTypedArray(), steps.indexOf(now)) { dialog, chosen ->
-                dialog.dismiss()
-                val step = steps.getOrNull(chosen)
-                if (step != null) changeSave { SaveWeapons.setPower(it, who, step) }
-                else typeNumber("Power", now, SaveWeapons.MOST_POWER) { value -> changeSave { SaveWeapons.setPower(it, who, value) } }
-            }
-            .setNegativeButton("Close", null)
-            .show()
+        chooseNumber("${SaveWeapons.people[who]}'s Fell Arm power", now, steps) { it, value -> SaveWeapons.setPower(it, who, value) }
     }
 
     override fun setAwake(on: Boolean) = changeSave { SaveWeapons.setAwake(it, on) }

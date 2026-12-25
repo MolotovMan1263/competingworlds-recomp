@@ -2,8 +2,8 @@
 
 package org.dolphinemu.dolphinemu.ui.home
 
-import java.io.File
 import org.dolphinemu.dolphinemu.recomp.BuildProgress
+import java.io.File
 import java.util.Date
 
 /** The app's screens. Those without [inMenu] are opened from another screen. */
@@ -35,8 +35,11 @@ data class SaveSlot(
 /** Weapons and Fell Arm power in the save of [slot], Lloyd first. See [SaveWeapons]. */
 data class WeaponState(val slot: Int, val items: List<Int>, val power: List<Int>, val awake: Boolean)
 
-/** What the Edit screen shows of the save in [slot]. [grade] is in hundredths, [cooks] is how many mastered every recipe. */
-data class EditState(val slot: Int, val gald: Int, val grade: Int, val cooks: Int)
+/**
+ * What the Edit screen shows of the save in [slot]. [grade] is in hundredths, [cooks] is how many mastered every
+ * recipe, and [mystic] is how many mystic artes are on. [titles] are unlocked.
+ */
+data class EditState(val slot: Int, val gald: Int, val grade: Int, val cooks: Int, val mystic: Int = 0, val titles: Int = 0)
 
 /** Everything the home screen shows. Holds no native objects, so it can be rendered in tests. */
 data class HomeState(

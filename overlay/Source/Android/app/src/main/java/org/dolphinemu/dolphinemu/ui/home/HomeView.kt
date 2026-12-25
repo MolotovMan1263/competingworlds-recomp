@@ -49,6 +49,8 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         fun openGrade() = Unit
         fun openAffection() = Unit
         fun openCooking() = Unit
+        fun openTitles() = Unit
+        fun openMystic() = Unit
         fun openWeapon(who: Int) = Unit
         fun setAwake(on: Boolean) = Unit
         fun screenChanged(open: HomeSection?) = Unit
@@ -322,6 +324,10 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         row(body, "grade", "Grade", end = "%,.2f".format(us, now.grade / 100.0), endWidth = 165) { actions.openGrade() }
         row(body, "affection", "Affection") { actions.openAffection() }
         row(body, "cooking", "Cooking", end = "${now.cooks} of 9 are masters", endWidth = 165) { actions.openCooking() }
+        row(body, "titles", "Titles", end = "${now.titles} of ${SaveItems.titles.sumOf { it.size }}", endWidth = 165) { actions.openTitles() }
+        row(body, "mystic", "Mystic artes", end = "${now.mystic} of ${SaveItems.mysticArtes.size} on", endWidth = 165) { actions.openMystic() }
+        // Nine rows only fit when they share the height.
+        for (i in 0 until body.childCount) body.getChildAt(i).layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
         screen.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = px(6) })
         info("The save from before your changes is kept. You can go back to it under Advanced.")
     }
@@ -384,7 +390,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
             pack.looking -> "Looking..."
             pack.gone -> "The folder is gone"
             pack.name == null -> "Not chosen"
-            else -> "${pack.name}, %,d textures".format(pack.count)
+            else -> "${pack.name}, ${"%,d".format(pack.count)} textures"
         }
         row(
             list, "pack", "Pack", detail,
