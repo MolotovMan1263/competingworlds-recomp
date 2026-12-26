@@ -21,7 +21,8 @@ Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to
 - A launcher for PC with disc setup, display settings, button mapping, bonuses and cheats
 - An Android launcher with its own art: saves with export and import, button mapping, save backups
 - Optional Grade Shop bonuses from the start, cheats, fast forward, intro skip
-- A save editor: weapons and the power of the Fell Arms, armor and accessories, items, Gald, Grade, affection, cooking, titles and mystic artes
+- Quick save and quick load, anywhere in the game
+- A save editor: weapons and the power of the Fell Arms, armor and accessories, items, Gald, Grade, affection, cooking, levels, techs, titles, mystic artes and EX Skills
 - Press Start to skip any movie, including the narration of a new game
 - Use an HD texture pack that you downloaded
 - On dual-screen Android devices: a live map, party and enemy HP on the lower screen
@@ -75,14 +76,26 @@ Xbox, PlayStation and Switch Pro controllers can be used, and **Controls** shows
 the gamepad that was last used in the launcher, so switch it on before you press Play. On the keyboard: arrows to move, X = A, Z = B, C = X, S = Y, Enter = Start.
 F11 or Alt+Enter switches full screen, and Esc leaves it. Close the window to end the game.
 
+**Quick save:** F5 saves right where you are, in battles too, and F9 goes back there. On Android, hold the left stick down for a
+second to save and the right stick to go back, or use the pause menu. If you gave those buttons a job in the game, only the pause
+menu does it. There is one quick save for each disc, and a new one replaces it. It is no substitute for saving in the game: a new
+version of the launcher may not be able to read it.
+
 **Saves** imports and exports `.gci` files, the format Dolphin uses, and can go back to the last versions of each slot.
-Choose a slot and then **Edit** to change weapons, the power of the Fell Arms, armor, accessories, items, Gald, Grade, affection, cooking, titles and mystic artes. Close the game first. The save as it was becomes an older version of the slot.
+Choose a slot and then **Edit** to change weapons, the power of the Fell Arms, armor, accessories, items, Gald, Grade, affection, cooking, levels, techs, titles, mystic artes and EX Skills. Close the game first. The save as it was becomes an older version of the slot.
 Items of the story and story progress can't be edited, because that could break a save.
+
+**Levels** sets anyone's level from 1 to 250. HP, TP and the other stats change by an average level-up for each level, and the techs that
+come with those levels are learned. **Techs** teaches or takes away single techs. Techs that the story gives are left out of **Learn
+all**, but can be switched on one by one.
 
 **Titles** unlocks titles and chooses who wears which. Three of them change the costume (one for Kratos), and most of the others add
 something at each level-up while they are worn. Some scenes give titles, and may play differently if someone already has theirs.
 
-**Mystic artes** puts the hidden artes of Lloyd, Colette, Genis and Raine into the game's **Tech** menu. Set the character to Manual or
+**EX Skills** puts an EX Gem Max into all four slots of a character, so that every skill can be chosen in the game's **EX Skill** menu, from
+the start of the game. The skills chosen before stay. It can also fill the bag with EX Gems.
+
+**Mystic artes**, under **Techs**, puts the hidden artes of Lloyd, Colette, Genis and Raine into the game's **Tech** menu. Set the character to Manual or
 Semi-auto there and choose a button. They work without the usual conditions, but cost 66 to 150 TP, and characters that the computer
 plays may use them too: **Auto ON/OFF** in the Tech menu decides that. Colette's has no name in the game (`-????-`) and also harms your
 party.

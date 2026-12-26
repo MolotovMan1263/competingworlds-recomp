@@ -208,9 +208,11 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
                 saves = saves,
                 edit = edited?.let { save ->
                     val cooks = SaveWeapons.people.indices.count { SaveItems.mastered(save, it) == SaveItems.RECIPES }
-                    val mystic = SaveItems.mysticArtes.count { SaveItems.mystic(save, it) }
+                    val techs = SaveItems.techs.flatten().count { SaveItems.knows(save, it) }
+                    val levels = SaveWeapons.people.indices.map { SaveItems.level(save, it) }
                     val titles = SaveItems.titles.flatten().count { SaveItems.owns(save, it) }
-                    EditState(pickedSlot, SaveItems.gald(save), SaveItems.grade(save), cooks, mystic, titles)
+                    EditState(pickedSlot, SaveItems.gald(save), SaveItems.grade(save), cooks, techs, titles,
+                        SaveWeapons.people.indices.count { SaveItems.exOpen(save, it) }, levels.min()..levels.max())
                 },
                 weapons = weapons,
                 resolution = IntSetting.GFX_EFB_SCALE.int,
@@ -565,26 +567,26 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
     ) {
         val most = steps.last()
         val names = steps.map(::number) + "Type a number"
-        choose("$title: ${number(now)}", names, steps.indexOf(now), after) { i ->
+        choose(if (now < steps.first()) title else "$title: ${number(now)}", names, steps.indexOf(now), after) { i ->
             val step = steps.getOrNull(i)
             if (step != null) changeSave(after) { set(it, step) }
-            else typeNumber(title, now, most, after) { value -> changeSave(after) { set(it, value) } }
+            else typeNumber(title, now, steps.first(), most, after) { value -> changeSave(after) { set(it, value) } }
         }
     }
 
-    private fun typeNumber(title: String, now: Int, most: Int, cancelled: () -> Unit = {}, done: (Int) -> Unit) {
+    private fun typeNumber(title: String, now: Int, least: Int, most: Int, cancelled: () -> Unit = {}, done: (Int) -> Unit) {
         val field = android.widget.EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             filters = arrayOf(android.text.InputFilter.LengthFilter("$most".length))
-            setText("$now")
+            setText("${maxOf(now, least)}")
             selectAll()
         }
         MaterialAlertDialogBuilder(this)
-            .setTitle("$title, from 0 to ${number(most)}")
+            .setTitle("$title, from $least to ${number(most)}")
             .setView(field)
             .setNegativeButton("Cancel") { _, _ -> cancelled() }
             .setOnCancelListener { cancelled() }
-            .setPositiveButton("OK") { _, _ -> field.text.toString().toIntOrNull()?.let { done(minOf(it, most)) } ?: cancelled() }
+            .setPositiveButton("OK") { _, _ -> field.text.toString().toIntOrNull()?.let { done(it.coerceIn(least, most)) } ?: cancelled() }
             .show()
     }
 
@@ -695,16 +697,80 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
         }
     }
 
+    override fun openLevels() {
+        val save = edited ?: return
+        val people = SaveWeapons.people
+        val names = listOf("Everyone") + people.mapIndexed { who, name -> "$name: ${SaveItems.level(save, who)}" }
+        choose("Levels", names) { i ->
+            val who = if (i == 0) people.indices else i - 1 until i
+            val now = who.map { SaveItems.level(save, it) }.distinct().singleOrNull() ?: 0
+            val steps = listOf(1, 10, 25, 50, 75, 100, 150, 200, SaveItems.MOST_LEVEL)
+            chooseNumber(if (i == 0) "Everyone's level" else "${people[i - 1]}'s level", now, steps, ::openLevels) { it, value ->
+                SaveItems.setLevel(it, who, value)
+            }
+        }
+    }
+
+    override fun openTechs() {
+        val save = edited ?: return
+        val people = SaveWeapons.people
+        val names = listOf("Everyone learns all") +
+            people.mapIndexed { who, name -> "$name: ${SaveItems.techs[who].count { SaveItems.knows(save, it) }} of ${SaveItems.techs[who].size}" } +
+            "Mystic artes: ${SaveItems.mysticArtes.count { SaveItems.mystic(save, it) }} of ${SaveItems.mysticArtes.size} on"
+        choose("Techs", names) { i ->
+            when (i) {
+                0 -> changeSave({
+                    openTechs()
+                    say("Techs from the story, such as summons, aren't included.")
+                }) { SaveItems.teachAll(it, people.indices) }
+                people.size + 1 -> openMystic()
+                else -> openTechs(i - 1)
+            }
+        }
+    }
+
+    private fun openTechs(who: Int) {
+        val save = edited ?: return
+        val techs = SaveItems.techs[who]
+        val names = techs.map {
+            val type = when (it.kind) { "T" -> ", Technical"; "S" -> ", Strike"; else -> "" }
+            "${it.name}: ${if (SaveItems.knows(save, it)) "learned" else "not learned"} (${if (it.level == 0) "story" else "level ${it.level}$type"})"
+        }
+        choose("${SaveWeapons.people[who]}'s techs", listOf("Learn all") + names, back = ::openTechs) { i ->
+            changeSave({ openTechs(who) }) {
+                if (i == 0) SaveItems.teachAll(it, listOf(who)) else SaveItems.setTech(it, techs[i - 1], !SaveItems.knows(save, techs[i - 1]))
+            }
+        }
+    }
+
     override fun openMystic() {
         val save = edited ?: return
         val artes = SaveItems.mysticArtes
         val names = artes.map { "${SaveWeapons.people[it.who]}: ${it.name}, ${if (SaveItems.mystic(save, it)) "on" else "off"}" }
-        choose("Mystic artes", names) { i ->
+        choose("Mystic artes", names, back = ::openTechs) { i ->
             val on = !SaveItems.mystic(save, artes[i])
             changeSave({
                 openMystic()
                 if (on) say("Choose a button for it in the game's Tech menu.")
             }) { SaveItems.setMystic(it, artes[i], on) }
+        }
+    }
+
+    override fun openEx() {
+        val save = edited ?: return
+        val people = SaveWeapons.people
+        val names = listOf("Unlock all of them for everyone") +
+            people.mapIndexed { who, name -> if (SaveItems.exOpen(save, who)) "$name: all skills" else name } +
+            "Fill the bag with EX Gems: has ${SaveItems.exGems.sumOf { SaveItems.count(save, it) }}"
+        choose("EX Skills", names) { i ->
+            if (i > people.size) {
+                changeSave(::openEx) { SaveItems.setCount(it, SaveItems.exGems, SaveItems.limit(it)) }
+            } else {
+                changeSave({
+                    openEx()
+                    say("Choose the skills in the game's EX Skill menu.")
+                }) { SaveItems.openEx(it, if (i == 0) people.indices else listOf(i - 1)) }
+            }
         }
     }
 

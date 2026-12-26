@@ -208,10 +208,10 @@ index 6b7596f..fa11aad 100644
  
          val usbManager = getSystemService(USB_SERVICE) as UsbManager
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt
-index 2ead4b5..5db9a44 100644
+index 2ead4b5..97de524 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt
 +++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt
-@@ -444,6 +444,36 @@ object NativeLibrary {
+@@ -444,6 +444,47 @@ object NativeLibrary {
      @JvmStatic
      external fun IsGameMetadataValid(): Boolean
  
@@ -241,6 +241,17 @@ index 2ead4b5..5db9a44 100644
 +    @JvmStatic
 +    external fun SetSymphoniaAffection(character: Int, value: Int): Boolean
 +
++    /** Returns a Symphonia::QuickResult. */
++    @JvmStatic
++    external fun QuickSaveSymphonia(): Int
++
++    @JvmStatic
++    external fun QuickLoadSymphonia(): Int
++
++    /** In milliseconds since 1970, or 0 when this disc has no quick save. */
++    @JvmStatic
++    external fun GetSymphoniaQuickSaveTime(): Long
++
 +    /** 1 is normal and 0 is as fast as possible. Isn't saved. */
 +    @JvmStatic
 +    external fun SetSymphoniaSpeed(speed: Float)
@@ -249,7 +260,7 @@ index 2ead4b5..5db9a44 100644
      external fun GetGameAspectRatio(): Float
  
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt
-index 8a1d8ad..6b4030d 100644
+index 8a1d8ad..7647277 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt
 +++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/activities/EmulationActivity.kt
 @@ -15,6 +15,7 @@ import android.view.KeyEvent
@@ -260,18 +271,19 @@ index 8a1d8ad..6b4030d 100644
  import android.view.ViewGroup.MarginLayoutParams
  import android.view.WindowManager
  import android.widget.Toast
-@@ -58,6 +59,10 @@ import org.dolphinemu.dolphinemu.fragments.SaveLoadStateFragment
+@@ -58,6 +59,11 @@ import org.dolphinemu.dolphinemu.fragments.SaveLoadStateFragment
  import org.dolphinemu.dolphinemu.fragments.SaveLoadStateFragment.SaveOrLoad
  import org.dolphinemu.dolphinemu.overlay.InputOverlay
  import org.dolphinemu.dolphinemu.overlay.InputOverlayPointer
 +import org.dolphinemu.dolphinemu.ui.home.FastForward
++import org.dolphinemu.dolphinemu.ui.home.QuickSave
 +import org.dolphinemu.dolphinemu.ui.home.FastScreen
 +import org.dolphinemu.dolphinemu.ui.home.LowerScreen
 +import org.dolphinemu.dolphinemu.ui.home.PauseFragment
  import org.dolphinemu.dolphinemu.ui.main.MainPresenter
  import org.dolphinemu.dolphinemu.ui.main.ThemeProvider
  import org.dolphinemu.dolphinemu.utils.AfterDirectoryInitializationRunner
-@@ -76,6 +81,9 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -76,6 +82,9 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
  
      private var menuVisible = false
  
@@ -281,7 +293,7 @@ index 8a1d8ad..6b4030d 100644
      var isActivityRecreated = false
      private var paths: Array<String>? = null
      private var riivolution = false
-@@ -181,7 +189,17 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -181,7 +190,18 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
          }
      }
  
@@ -291,6 +303,7 @@ index 8a1d8ad..6b4030d 100644
 +    override fun onStart() {
 +        super.onStart()
 +        FastForward.checkButton()
++        QuickSave.checkButtons()
 +        lowerScreen.start()
 +    }
 +
@@ -299,16 +312,17 @@ index 8a1d8ad..6b4030d 100644
          ThemeHelper.setTheme(this)
  
          super.onCreate(savedInstanceState)
-@@ -315,6 +333,8 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -315,6 +335,9 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
      }
  
      override fun onStop() {
 +        FastForward.release()
++        QuickSave.release()
 +        lowerScreen.stop()
          super.onStop()
          settings.saveSettings()
      }
-@@ -344,6 +364,8 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -344,6 +367,8 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
      }
  
      override fun onBackPressed() {
@@ -317,7 +331,7 @@ index 8a1d8ad..6b4030d 100644
          if (!closeSubmenu()) {
              toggleMenu()
          }
-@@ -378,6 +400,7 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -378,6 +403,7 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
  
              window.attributes = attributes
          }
@@ -325,7 +339,7 @@ index 8a1d8ad..6b4030d 100644
  
          requestedOrientation = IntSetting.MAIN_EMULATION_ORIENTATION.int
      }
-@@ -390,6 +413,10 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -390,6 +416,10 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
  
      private fun closeMenu(): Boolean {
          menuVisible = false
@@ -336,7 +350,7 @@ index 8a1d8ad..6b4030d 100644
          return supportFragmentManager.popBackStackImmediate(
              BACKSTACK_NAME_MENU,
              FragmentManager.POP_BACK_STACK_INCLUSIVE
-@@ -399,6 +426,15 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -399,6 +429,15 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
      private fun toggleMenu() {
          if (!closeMenu()) {
              // Removing the menu failed, so that means it wasn't visible. Add it.
@@ -352,7 +366,7 @@ index 8a1d8ad..6b4030d 100644
              val fragment: Fragment = MenuFragment.newInstance()
              supportFragmentManager.beginTransaction()
                  .setCustomAnimations(
-@@ -414,15 +450,40 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -414,15 +453,41 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
          }
      }
  
@@ -366,6 +380,7 @@ index 8a1d8ad..6b4030d 100644
 +    /** Also called when Android recreates the activity with the menu open. */
 +    fun onPauseMenuShown() {
 +        FastForward.release()
++        QuickSave.release()
 +        menuVisible = true
 +        if (pausedByMenu) return
 +        pausedByMenu = true
@@ -395,14 +410,23 @@ index 8a1d8ad..6b4030d 100644
              }
              NativeLibrary.SetObscuredPixelsTop(cutInsets.top)
              NativeLibrary.SetObscuredPixelsLeft(cutInsets.left)
-@@ -543,6 +604,7 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+@@ -543,6 +608,7 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
      // Gets button presses
      override fun dispatchKeyEvent(event: KeyEvent): Boolean {
          if (!menuVisible) {
-+            if (usesPauseMenu() && FastForward.takeKey(event)) return true
++            if (usesPauseMenu() && (FastForward.takeKey(event) || QuickSave.takeKey(event, ::say))) return true
              if (ControllerInterface.dispatchKeyEvent(event)) {
                  return true
              }
+@@ -550,6 +616,8 @@ class EmulationActivity : AppCompatActivity(), ThemeProvider {
+         return super.dispatchKeyEvent(event)
+     }
+ 
++    fun say(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
++
+     private fun latchingControls() {
+         val builder = MaterialAlertDialogBuilder(this)
+             .setTitle(R.string.emulation_latching_controls)
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
 index 8edd5bd..050a5ed 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
@@ -762,7 +786,7 @@ index a15eb5c..d57f424 100644
  
  target_link_libraries(main
 diff --git a/Source/Android/jni/MainAndroid.cpp b/Source/Android/jni/MainAndroid.cpp
-index a5048e0..62a5065 100644
+index a5048e0..d2afd4e 100644
 --- a/Source/Android/jni/MainAndroid.cpp
 +++ b/Source/Android/jni/MainAndroid.cpp
 @@ -15,6 +15,7 @@
@@ -809,7 +833,7 @@ index a5048e0..62a5065 100644
  #include "VideoCommon/Present.h"
  #include "VideoCommon/VideoBackendBase.h"
  
-@@ -250,6 +258,94 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_PauseEmulati
+@@ -250,6 +258,112 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_PauseEmulati
                   override_achievement_restrictions);
  }
  
@@ -836,6 +860,24 @@ index a5048e0..62a5065 100644
 +    JNIEnv*, jclass, jint character, jint value)
 +{
 +  return Symphonia::SetAffection(Core::System::GetInstance(), static_cast<u32>(character), value);
++}
++
++JNIEXPORT jint JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_QuickSaveSymphonia(JNIEnv*,
++                                                                                       jclass)
++{
++  return static_cast<jint>(Symphonia::QuickSave(Core::System::GetInstance()));
++}
++
++JNIEXPORT jint JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_QuickLoadSymphonia(JNIEnv*,
++                                                                                       jclass)
++{
++  return static_cast<jint>(Symphonia::QuickLoad(Core::System::GetInstance()));
++}
++
++JNIEXPORT jlong JNICALL
++Java_org_dolphinemu_dolphinemu_NativeLibrary_GetSymphoniaQuickSaveTime(JNIEnv*, jclass)
++{
++  return static_cast<jlong>(Symphonia::GetQuickSaveTime());
 +}
 +
 +JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_SetSymphoniaSpeed(JNIEnv*,
@@ -904,7 +946,7 @@ index a5048e0..62a5065 100644
  JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_StopEmulation(JNIEnv*, jclass)
  {
    Core::Stop(Core::System::GetInstance());
-@@ -521,7 +617,9 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_Initialize(J
+@@ -521,7 +635,9 @@ JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_Initialize(J
    UICommon::Init();
    UICommon::InitControllers(WindowSystemInfo(WindowSystemType::Android, nullptr, nullptr, nullptr));
  
@@ -914,7 +956,7 @@ index a5048e0..62a5065 100644
  }
  
  JNIEXPORT void JNICALL Java_org_dolphinemu_dolphinemu_NativeLibrary_ReportStartToAnalytics(JNIEnv*,
-@@ -546,8 +644,23 @@ static float GetRenderSurfaceScale(JNIEnv* env)
+@@ -546,8 +662,23 @@ static float GetRenderSurfaceScale(JNIEnv* env)
    return env->CallStaticFloatMethod(native_library_class, get_render_surface_scale_method);
  }
  
@@ -1099,8 +1141,49 @@ index fbfccca..999b40d 100644
 +// Grade Shop bonuses to use in every game, or -1 to leave what the save has. For the PC launcher.
 +extern const Info<int> SYMPHONIA_BONUSES;
  }  // namespace Config
+diff --git a/Source/Core/Core/HW/CPU.cpp b/Source/Core/Core/HW/CPU.cpp
+index 4a95a02..cafc389 100644
+--- a/Source/Core/Core/HW/CPU.cpp
++++ b/Source/Core/Core/HW/CPU.cpp
+@@ -61,9 +61,12 @@ void CPUManager::ExecutePendingJobs(std::unique_lock<std::mutex>& state_lock)
+   {
+     auto callback = std::move(m_pending_jobs.front());
+     m_pending_jobs.pop();
++    m_state_cpu_job_active = true;
+     state_lock.unlock();
+     callback();
+     state_lock.lock();
++    m_state_cpu_job_active = false;
++    m_state_cpu_idle_cvar.notify_all();
+   }
+ }
+ 
+@@ -358,7 +361,10 @@ bool CPUManager::PauseAndLock()
+   const bool was_unpaused = m_state == State::Running;
+   SetStateLocked(State::Stepping);
+ 
+-  while (m_state_cpu_thread_active)
++  // A job counts as activity too: unpausing in the middle of loading a savestate would let the GPU thread read memory
++  // that isn't loaded yet.
++  const bool is_cpu_thread = Core::IsCPUThread();
++  while (m_state_cpu_thread_active || (m_state_cpu_job_active && !is_cpu_thread))
+   {
+     m_state_cpu_idle_cvar.wait(state_lock);
+   }
+diff --git a/Source/Core/Core/HW/CPU.h b/Source/Core/Core/HW/CPU.h
+index 1cd5905..2e3718b 100644
+--- a/Source/Core/Core/HW/CPU.h
++++ b/Source/Core/Core/HW/CPU.h
+@@ -135,6 +135,7 @@ private:
+   // When m_state changes / m_state_paused_and_locked becomes false (for CPU Thread only)
+   std::condition_variable m_state_cpu_cvar;
+   bool m_state_cpu_thread_active = false;
++  bool m_state_cpu_job_active = false;
+   bool m_state_paused_and_locked = false;
+   bool m_state_system_request_stepping = false;
+   bool m_state_cpu_step_instruction = false;
 diff --git a/Source/Core/Core/HW/DVD/DVDThread.cpp b/Source/Core/Core/HW/DVD/DVDThread.cpp
-index c11d0da..1c73e05 100644
+index c11d0da..deb1ed2 100644
 --- a/Source/Core/Core/HW/DVD/DVDThread.cpp
 +++ b/Source/Core/Core/HW/DVD/DVDThread.cpp
 @@ -3,6 +3,8 @@
@@ -1121,7 +1204,15 @@ index c11d0da..1c73e05 100644
  #include "Common/Timer.h"
  
  #include "Core/Config/ConfigManager.h"
-@@ -31,6 +35,23 @@
+@@ -24,6 +28,7 @@
+ #include "Core/HW/Memmap.h"
+ #include "Core/HW/SystemTimers.h"
+ #include "Core/IOS/ES/Formats.h"
++#include "Core/Symphonia.h"
+ #include "Core/System.h"
+ 
+ #include "DiscIO/Enums.h"
+@@ -31,6 +36,23 @@
  
  namespace DVD
  {
@@ -1145,7 +1236,7 @@ index c11d0da..1c73e05 100644
  DVDThread::DVDThread(Core::System& system) : m_system(system)
  {
  }
-@@ -55,6 +76,7 @@ void DVDThread::Stop()
+@@ -55,6 +77,7 @@ void DVDThread::Stop()
  
    m_result_queue.Clear();
    m_result_map.clear();
@@ -1153,7 +1244,16 @@ index c11d0da..1c73e05 100644
  
    m_disc.reset();
  }
-@@ -211,6 +233,9 @@ void DVDThread::StartReadInternal(bool copy_to_ram, u32 output_address, u64 dvd_
+@@ -104,6 +127,8 @@ void DVDThread::SetDisc(std::unique_ptr<DiscIO::Volume> disc)
+ {
+   WaitUntilIdle();
+   m_disc = std::move(disc);
++  if (m_disc)
++    Symphonia::SetDisc(m_disc->GetDiscNumber().value_or(0));
+ }
+ 
+ bool DVDThread::HasDisc() const
+@@ -211,6 +236,9 @@ void DVDThread::StartReadInternal(bool copy_to_ram, u32 output_address, u64 dvd_
    u64 id = m_next_id++;
    request.id = id;
  
@@ -1163,7 +1263,7 @@ index c11d0da..1c73e05 100644
    request.time_started_ticks = core_timing.GetTicks();
    request.realtime_started_us = Common::Timer::NowUs();
  
-@@ -223,6 +248,22 @@ void DVDThread::GlobalFinishRead(Core::System& system, u64 id, s64 cycles_late)
+@@ -223,6 +251,22 @@ void DVDThread::GlobalFinishRead(Core::System& system, u64 id, s64 cycles_late)
    system.GetDVDThread().FinishRead(id, cycles_late);
  }
  
@@ -1186,7 +1286,7 @@ index c11d0da..1c73e05 100644
  void DVDThread::FinishRead(u64 id, s64 cycles_late)
  {
    // We can't simply pop result_queue and always get the ReadResult
-@@ -236,6 +277,19 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
+@@ -236,6 +280,19 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
    // When this function is called again later, it will check the map for
    // the wanted ReadResult before it starts searching through the queue.
    ReadResult result;
@@ -1206,7 +1306,7 @@ index c11d0da..1c73e05 100644
    auto it = m_result_map.find(id);
    if (it != m_result_map.end())
    {
-@@ -244,6 +298,7 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
+@@ -244,6 +301,7 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
    }
    else
    {
@@ -1214,7 +1314,7 @@ index c11d0da..1c73e05 100644
      while (true)
      {
        m_result_queue.WaitForData();
-@@ -257,6 +312,9 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
+@@ -257,6 +315,9 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
    // We have now obtained the right ReadResult.
  
    const ReadRequest& request = result.first;
@@ -1224,7 +1324,7 @@ index c11d0da..1c73e05 100644
    const std::vector<u8>& buffer = result.second;
  
    DEBUG_LOG_FMT(DVDINTERFACE,
-@@ -269,6 +327,8 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
+@@ -269,6 +330,8 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
                      (m_system.GetSystemTimers().GetTicksPerSecond() / 1000000));
  
    auto& dvd_interface = m_system.GetDVDInterface();
@@ -1233,7 +1333,7 @@ index c11d0da..1c73e05 100644
    DVD::DIInterruptType interrupt;
    if (buffer.size() != request.length)
    {
-@@ -300,6 +360,8 @@ void DVDThread::ProcessReadRequest(ReadRequest&& request)
+@@ -300,6 +363,8 @@ void DVDThread::ProcessReadRequest(ReadRequest&& request)
    std::vector<u8> buffer(request.length);
    if (!m_disc->Read(request.dvd_offset, request.length, buffer.data(), request.partition))
      buffer.resize(0);
@@ -1272,7 +1372,7 @@ index 7b40e43..6554d5f 100644
    std::unique_ptr<DiscIO::Volume> m_disc;
  
 diff --git a/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp b/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
-index 87cdcba..7a7368e 100644
+index 87cdcba..41bd0ef 100644
 --- a/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
 +++ b/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
 @@ -4,14 +4,18 @@
@@ -1294,12 +1394,14 @@ index 87cdcba..7a7368e 100644
  #include <fmt/format.h>
  
  #include "Common/Assert.h"
-@@ -37,18 +41,21 @@
+@@ -36,19 +40,23 @@
+ #include "Core/HW/GCMemcard/GCMemcardUtils.h"
  #include "Core/HW/Sram.h"
  #include "Core/NetPlay/NetPlayProto.h"
- 
-+#include "VideoCommon/OnScreenDisplay.h"
++#include "Core/Symphonia.h"
 +
++#include "VideoCommon/OnScreenDisplay.h"
+ 
  static const char* MC_HDR = "MC_SYSTEM_AREA";
  
  static std::string GenerateDefaultGCIFilename(const Memcard::DEntry& entry,
@@ -1322,7 +1424,7 @@ index 87cdcba..7a7368e 100644
  
    const std::string_view makercode(reinterpret_cast<const char*>(entry.m_makercode.data()),
                                     entry.m_makercode.size());
-@@ -248,7 +255,8 @@ GCMemcardDirectory::GCMemcardDirectory(std::string directory, ExpansionInterface
+@@ -248,7 +256,8 @@ GCMemcardDirectory::GCMemcardDirectory(std::string directory, ExpansionInterface
  
    if (failed_loads_current_game > 0)
    {
@@ -1332,7 +1434,23 @@ index 87cdcba..7a7368e 100644
    }
  
    m_dir1.FixChecksums();
-@@ -617,6 +625,50 @@ bool GCMemcardDirectory::SetUsedBlocks(int save_index)
+@@ -354,6 +363,7 @@ s32 GCMemcardDirectory::Read(u32 src_address, s32 length, u8* dest_address)
+ 
+ s32 GCMemcardDirectory::Write(u32 dest_address, s32 length, const u8* src_address)
+ {
++  Symphonia::NoteCardWrite();
+   std::unique_lock l(m_write_mutex);
+   if (length != 0x80)
+     INFO_LOG_FMT(EXPANSIONINTERFACE, "Writing to {:#x}. Length: {:#x}", dest_address, length);
+@@ -422,6 +432,7 @@ s32 GCMemcardDirectory::Write(u32 dest_address, s32 length, const u8* src_addres
+ 
+ void GCMemcardDirectory::ClearBlock(u32 address)
+ {
++  Symphonia::NoteCardWrite();
+   if (address % Memcard::BLOCK_SIZE)
+   {
+     PanicAlertFmtT("GCMemcardDirectory: ClearBlock called with invalid block address");
+@@ -617,6 +628,50 @@ bool GCMemcardDirectory::SetUsedBlocks(int save_index)
    return true;
  }
  
@@ -1383,7 +1501,7 @@ index 87cdcba..7a7368e 100644
  void GCMemcardDirectory::FlushToFile()
  {
    std::unique_lock l(m_write_mutex);
-@@ -656,7 +708,22 @@ void GCMemcardDirectory::FlushToFile()
+@@ -656,7 +711,22 @@ void GCMemcardDirectory::FlushToFile()
            }
            save.m_filename = default_save_name;
          }
@@ -1406,7 +1524,7 @@ index 87cdcba..7a7368e 100644
          if (gci)
          {
            gci.WriteBytes(&save.m_gci_header, Memcard::DENTRY_SIZE);
-@@ -669,15 +736,15 @@ void GCMemcardDirectory::FlushToFile()
+@@ -669,15 +739,15 @@ void GCMemcardDirectory::FlushToFile()
            }
            else
            {
@@ -1663,11 +1781,178 @@ index d91ec2d..46fe78d 100644
            if (m_has_rel_modules)
              m_guest.pc = TranslateRelAddress(m_guest.pc);
            ++m_native_dispatches;
+diff --git a/Source/Core/Core/State.cpp b/Source/Core/Core/State.cpp
+index 4f8d2c0..8b38a4c 100644
+--- a/Source/Core/Core/State.cpp
++++ b/Source/Core/Core/State.cpp
+@@ -47,6 +47,7 @@
+ 
+ #include "UICommon/UICommon.h"
+ 
++#include "VideoCommon/Fifo.h"
+ #include "VideoCommon/FrameDumpFFMpeg.h"
+ #include "VideoCommon/OnScreenDisplay.h"
+ #include "VideoCommon/VideoBackendBase.h"
+@@ -155,6 +156,26 @@ static void DoState(Core::System& system, PointerWrap& p)
+ #endif  // USE_RETRO_ACHIEVEMENTS
+ }
+ 
++// Lets the GPU thread finish its work and keeps it from starting more. Otherwise it reads commands from memory that is
++// being replaced, and stops the game with an "unknown opcode" message.
++class [[nodiscard]] GpuThreadPause
++{
++public:
++  explicit GpuThreadPause(Core::System& system)
++      : m_fifo(system.GetFifo()), m_was_running(Core::GetState(system) == Core::State::Running)
++  {
++    m_fifo.PauseAndLock();
++  }
++  ~GpuThreadPause() { m_fifo.RestoreState(m_was_running); }
++
++  GpuThreadPause(const GpuThreadPause&) = delete;
++  GpuThreadPause& operator=(const GpuThreadPause&) = delete;
++
++private:
++  Fifo::FifoManager& m_fifo;
++  const bool m_was_running;
++};
++
+ static bool CheckIfStateLoadIsAllowed(Core::System& system)
+ {
+   if (!Core::IsRunningOrStarting(system))
+@@ -229,7 +250,7 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+   File::IOFile f(temp_filename, "wb");
+   if (!f)
+   {
+-    Core::DisplayMessage("Failed to create state file", 2000);
++    OSD::AddMessage("Failed to create state file", OSD::Duration::NORMAL, OSD::Color::RED);
+     return;
+   }
+ 
+@@ -241,7 +262,7 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+     f.WriteBytes(buffer.data(), buffer.size());
+ 
+   if (!f.IsGood())
+-    Core::DisplayMessage("Failed to write state file", 2000);
++    OSD::AddMessage("Failed to write state file", OSD::Duration::NORMAL, OSD::Color::RED);
+ 
+   const std::string last_state_filename = File::GetUserPath(D_STATESAVES_IDX) + "lastState.sav";
+   const std::string last_state_dtmname = last_state_filename + ".dtm";
+@@ -274,11 +295,11 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+ 
+   // Move written state to final location.
+   if (!f.Close())
+-    Core::DisplayMessage("Failed to close state file", 2000);
++    OSD::AddMessage("Failed to close state file", OSD::Duration::NORMAL, OSD::Color::RED);
+ 
+   if (!File::Rename(temp_filename, filename))
+   {
+-    Core::DisplayMessage("Failed to rename state file", 2000);
++    OSD::AddMessage("Failed to rename state file", OSD::Duration::NORMAL, OSD::Color::RED);
+   }
+   else
+   {
+@@ -289,6 +310,7 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+ 
+ static void SaveAsFromCore(Core::System& system, std::string filename)
+ {
++  const GpuThreadPause gpu_pause(system);
+   const auto buffer_size_estimate = std::size_t(s_last_state_size) * 110 / 100;
+   Common::UniqueBuffer<u8> buffer{buffer_size_estimate};
+ 
+@@ -306,7 +328,8 @@ static void SaveAsFromCore(Core::System& system, std::string filename)
+   }
+   else
+   {
+-    Core::DisplayMessage("Unable to save: Internal DoState Error", 4000);
++    OSD::AddMessage("Unable to save: Internal DoState Error", OSD::Duration::NORMAL,
++                    OSD::Color::RED);
+   }
+ }
+ 
+@@ -321,6 +344,7 @@ void SaveAs(Core::System& system, std::string filename)
+ static void LoadAsFromCore(Core::System& system, std::string filename)
+ {
+   s_compress_and_dump_thread.WaitForCompletion();
++  const GpuThreadPause gpu_pause(system);
+ 
+   auto& movie = system.GetMovie();
+   if (!movie.IsJustStartingRecordingInputFromSaveState())
+@@ -365,7 +389,7 @@ static void LoadAsFromCore(Core::System& system, std::string filename)
+     }
+     else
+     {
+-      Core::DisplayMessage("The savestate could not be loaded", OSD::Duration::NORMAL);
++      OSD::AddMessage("The savestate could not be loaded", OSD::Duration::NORMAL, OSD::Color::RED);
+       UndoLoadState(system);
+     }
+   }
+diff --git a/Source/Core/Core/State.h b/Source/Core/Core/State.h
+index 1c4eeb0..44408f9 100644
+--- a/Source/Core/Core/State.h
++++ b/Source/Core/Core/State.h
+@@ -88,6 +88,7 @@ std::string GetInfoStringOfSlot(int slot, bool translate = true);
+ 
+ // Returns when the savestate in the given slot was created, or 0 if the slot is empty.
+ u64 GetUnixTimeOfSlot(int slot);
++u64 GetUnixTimeOfFile(const std::string& filename);
+ 
+ // These don't happen instantly - they get scheduled as events.
+ // ...But only if we're not in the main CPU thread.
+diff --git a/Source/Core/Core/StateFile.cpp b/Source/Core/Core/StateFile.cpp
+index e5facb1..6538fd9 100644
+--- a/Source/Core/Core/StateFile.cpp
++++ b/Source/Core/Core/StateFile.cpp
+@@ -129,11 +129,16 @@ std::string GetInfoStringOfSlot(int slot, bool translate)
+ }
+ 
+ u64 GetUnixTimeOfSlot(int slot)
++{
++  return GetUnixTimeOfFile(MakeStateFilename(slot));
++}
++
++u64 GetUnixTimeOfFile(const std::string& filename)
+ {
+   std::lock_guard lk{s_state_saves_in_progress};
+ 
+   State::StateHeader header;
+-  if (!ReadHeader(MakeStateFilename(slot), header))
++  if (!File::Exists(filename) || !ReadHeader(filename, header))
+     return 0;
+ 
+   constexpr u64 MS_PER_SEC = 1000;
 diff --git a/Source/Core/DolphinNoGUI/PlatformWin32.cpp b/Source/Core/DolphinNoGUI/PlatformWin32.cpp
-index 3402fda..7b8141a 100644
+index 3402fda..44dbec7 100644
 --- a/Source/Core/DolphinNoGUI/PlatformWin32.cpp
 +++ b/Source/Core/DolphinNoGUI/PlatformWin32.cpp
-@@ -90,7 +90,11 @@ private:
+@@ -8,7 +8,9 @@
+ #include "Core/Core.h"
+ #include "Core/SavestateLayout.h"
+ #include "Core/State.h"
++#include "Core/Symphonia.h"
+ #include "Core/System.h"
++#include "VideoCommon/OnScreenDisplay.h"
+ 
+ #include "Common/CommonPaths.h"
+ #include "Common/FileUtil.h"
+@@ -36,6 +38,8 @@ constexpr UINT ID_SAVE_STATE = 41001;
+ constexpr UINT ID_PAUSE = 41002;
+ constexpr UINT ID_MUTE = 41003;
+ constexpr UINT ID_FULLSCREEN = 41004;
++constexpr UINT ID_QUICK_SAVE = 41005;
++constexpr UINT ID_QUICK_LOAD = 41006;
+ constexpr UINT ID_LOAD_STATE_FIRST = 41100;
+ constexpr UINT ID_LOAD_STATE_LAST = 41199;
+ 
+@@ -64,6 +68,7 @@ private:
+   bool CreateMenus();
+   void RefreshMenu(HMENU menu);
+   void SaveStateToStatesDirectory();
++  void QuickSaveOrLoad(bool save);
+   void ToggleFullscreen();
+   void UpdateWindowPosition();
+   void ProcessEvents();
+@@ -90,7 +95,11 @@ private:
  PlatformWin32::~PlatformWin32()
  {
    if (m_hwnd)
@@ -1679,7 +1964,41 @@ index 3402fda..7b8141a 100644
  }
  
  bool PlatformWin32::RegisterRenderWindowClass()
-@@ -241,23 +245,27 @@ void PlatformWin32::ToggleFullscreen()
+@@ -144,6 +153,9 @@ bool PlatformWin32::CreateMenus()
+   if (!m_menu || !m_file_menu || !m_load_menu || !m_view_menu)
+     return false;
+ 
++  AppendMenuW(m_file_menu, MF_STRING, ID_QUICK_SAVE, L"&Quick Save\tF5");
++  AppendMenuW(m_file_menu, MF_STRING, ID_QUICK_LOAD, L"Quick &Load\tF9");
++  AppendMenuW(m_file_menu, MF_SEPARATOR, 0, nullptr);
+   AppendMenuW(m_file_menu, MF_STRING, ID_SAVE_STATE, L"&Save State\tF1");
+   AppendMenuW(m_file_menu, MF_POPUP, reinterpret_cast<UINT_PTR>(m_load_menu), L"&Load State");
+   AppendMenuW(m_file_menu, MF_SEPARATOR, 0, nullptr);
+@@ -229,6 +241,23 @@ void PlatformWin32::SaveStateToStatesDirectory()
+   State::SaveAs(Core::System::GetInstance(), PathToString(path));
+ }
+ 
++void PlatformWin32::QuickSaveOrLoad(const bool save)
++{
++  auto& system = Core::System::GetInstance();
++  const Symphonia::QuickResult result =
++      save ? Symphonia::QuickSave(system) : Symphonia::QuickLoad(system);
++  if (result == Symphonia::QuickResult::Done)
++    OSD::AddMessage(save ? "Quick saved. F9 brings you back here." : "Quick save loaded.",
++                    OSD::Duration::SHORT, OSD::Color::GREEN);
++  else if (result == Symphonia::QuickResult::NothingSaved)
++    OSD::AddMessage("There is no quick save for this disc yet. F5 makes one.",
++                    OSD::Duration::NORMAL, OSD::Color::RED);
++  else
++    OSD::AddMessage(save ? "Quick saving works while you walk around, in scenes and in battle." :
++                           "Quick loading has to wait until the game has finished saving.",
++                    OSD::Duration::NORMAL, OSD::Color::RED);
++}
++
+ void PlatformWin32::ToggleFullscreen()
+ {
+   if (!m_fullscreen)
+@@ -241,23 +270,27 @@ void PlatformWin32::ToggleFullscreen()
      if (!GetMonitorInfo(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
        return;
  
@@ -1709,7 +2028,7 @@ index 3402fda..7b8141a 100644
  }
  
  bool PlatformWin32::Init()
-@@ -265,10 +273,10 @@ bool PlatformWin32::Init()
+@@ -265,10 +298,10 @@ bool PlatformWin32::Init()
    if (!RegisterRenderWindowClass() || !CreateRenderWindow() || !CreateMenus())
      return false;
  
@@ -1721,7 +2040,7 @@ index 3402fda..7b8141a 100644
    }
  
    if (Config::Get(Config::MAIN_DISABLE_SCREENSAVER))
-@@ -363,6 +371,15 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
+@@ -363,6 +396,15 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
    }
    break;
  
@@ -1737,15 +2056,31 @@ index 3402fda..7b8141a 100644
    case WM_KEYDOWN:
      // Bit 30 of lParam is the previous key state: ignore auto-repeat, or holding
      // F1 down would write a state every few milliseconds.
-@@ -381,14 +398,12 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
-       platform->ToggleFullscreen();
+@@ -371,24 +413,28 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
+       platform->SaveStateToStatesDirectory();
+       return 0;
+     }
+-    else if (wParam == VK_SPACE)
++    else if (wParam == VK_F5 || wParam == VK_F9)
+     {
+-      Config::SetCurrent(Config::MAIN_EMULATION_SPEED, FAST_FORWARD_SPEED);
++      if ((static_cast<ULONG_PTR>(lParam) & (1u << 30)) == 0)
++        platform->QuickSaveOrLoad(wParam == VK_F5);
+       return 0;
+     }
+-    else if (wParam == VK_F11)
++    else if (wParam == VK_SPACE)
+     {
+-      platform->ToggleFullscreen();
++      Config::SetCurrent(Config::MAIN_EMULATION_SPEED, FAST_FORWARD_SPEED);
        return 0;
      }
 -    else if (wParam == VK_ESCAPE && platform->m_fullscreen)
--    {
--      platform->ToggleFullscreen();
--      return 0;
--    }
++    else if (wParam == VK_F11)
+     {
+       platform->ToggleFullscreen();
+       return 0;
+     }
      else if (wParam == VK_ESCAPE)
      {
 -      platform->RequestShutdown();
@@ -1756,7 +2091,7 @@ index 3402fda..7b8141a 100644
      }
      break;
  
-@@ -403,7 +418,8 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
+@@ -403,7 +449,8 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
    case WM_KILLFOCUS:
      // Never leave emulation running fast because Space was released while
      // another window had focus and the key-up went elsewhere.
@@ -1766,6 +2101,17 @@ index 3402fda..7b8141a 100644
      break;
  
    case WM_SYSKEYDOWN:
+@@ -429,6 +476,10 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
+     {
+       platform->SaveStateToStatesDirectory();
+     }
++    else if (command == ID_QUICK_SAVE || command == ID_QUICK_LOAD)
++    {
++      platform->QuickSaveOrLoad(command == ID_QUICK_SAVE);
++    }
+     else if (command == ID_PAUSE)
+     {
+       const bool paused = Core::GetState(system) == Core::State::Paused;
 diff --git a/Source/Core/VideoBackends/OGL/CMakeLists.txt b/Source/Core/VideoBackends/OGL/CMakeLists.txt
 index 30c4f98..a3fc95c 100644
 --- a/Source/Core/VideoBackends/OGL/CMakeLists.txt
@@ -2053,16 +2399,17 @@ index f577aeb..4345188 100644
  
    HiresTexture(bool has_arbitrary_mipmaps, std::string id);
 diff --git a/Source/Core/VideoCommon/OnScreenDisplay.cpp b/Source/Core/VideoCommon/OnScreenDisplay.cpp
-index 8ab5463..84c1a8d 100644
+index 8ab5463..8d805c9 100644
 --- a/Source/Core/VideoCommon/OnScreenDisplay.cpp
 +++ b/Source/Core/VideoCommon/OnScreenDisplay.cpp
-@@ -185,7 +185,8 @@ void DrawMessages()
+@@ -185,7 +185,9 @@ void DrawMessages()
        ++it;
      }
  
 -    if (draw_messages)
-+    // Messages in red are about real problems, such as a save that failed. Those always show.
-+    if (draw_messages || msg.color == Color::RED)
++    // Messages in red are about real problems, such as a save that failed, and those in green answer
++    // a key press. Those always show.
++    if (draw_messages || msg.color == Color::RED || msg.color == Color::GREEN)
        current_y += DrawMessage(index++, msg, ImVec2(current_x, current_y), time_left);
    }
  }

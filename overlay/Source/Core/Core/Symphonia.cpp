@@ -4,11 +4,17 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <mutex>
 #include <optional>
+#include <string>
 
+#include <fmt/format.h>
+
+#include "Common/CommonPaths.h"
+#include "Common/FileUtil.h"
 #include "Common/Swap.h"
 #include "Core/Config/ConfigManager.h"
 #include "Core/Config/MainSettings.h"
@@ -18,6 +24,7 @@
 #include "Core/HW/GPFifo.h"
 #include "Core/PowerPC/MMU.h"
 #include "Core/PowerPC/StaticRecomp/StaticRecompABI.h"
+#include "Core/State.h"
 #include "Core/System.h"
 
 namespace Symphonia
@@ -86,6 +93,10 @@ constexpr u32 MOVIE_CAN_SKIP =
     0x8035A718;  // the movie player ends the movie on Start if this is set
 constexpr u32 SKIP_INTRO_LIMIT = 60 * 60;  // frames, in case something needs an answer
 std::atomic<bool> s_press_start = false;
+std::atomic<u16> s_mode = 0;
+std::atomic<u32> s_disc = 0;
+std::atomic<s64> s_card_written = 0;  // milliseconds, 0 for never
+constexpr s64 CARD_REST = 3000;       // longer than the pauses while the game saves
 // The battle module's fighters. The party comes first, in party order.
 constexpr u32 FIGHTER_HP = 0x812DEF28;
 constexpr u32 FIGHTER_SIZE = 0x1BA0;
@@ -302,17 +313,17 @@ void MoveWaitingBoxes(const Core::CPUThreadGuard& guard)
 
 void ApplyCheats(const Core::CPUThreadGuard& guard, bool battle_loaded)
 {
-  static u32 s_last = 0;
   const u32 cheats = static_cast<u32>(Config::Get(Config::SYMPHONIA_CHEATS)) & 0xFF;
   const u32 flags = cheats | (Config::Get(Config::SYMPHONIA_BLUR) ? 0 : FLAG_NO_BLUR);
-  if (MMU::HostRead<u32>(guard, CHEAT_FLAGS) != flags)
+  // The game's memory knows what was on before, also after going back to a quick save.
+  const u32 before = MMU::HostRead<u32>(guard, CHEAT_FLAGS);
+  if (before != flags)
     MMU::HostWrite<u32>(guard, flags, CHEAT_FLAGS);
 
   const std::optional<u32> save = FindSave(guard);
   if (!save)
     return;
-  const u32 ended = s_last & ~cheats;
-  s_last = cheats;
+  const u32 ended = before & 0xFF & ~cheats;
   const u16 mode = MMU::HostRead<u16>(guard, GAME_MODE);
   FixMysticArtes(guard, *save);
 
@@ -374,7 +385,13 @@ void SkipIntro(const Core::CPUThreadGuard& guard)
   static u32 s_frames = 0;
   const u64 ticks = guard.GetSystem().GetCoreTiming().GetTicks();
   if (ticks < s_ticks)
-    s_step = Step::Start;  // started again
+  {
+    // Started again, or went back to a quick save.
+    if (s_step == Step::Logos || s_step == Step::Movie)
+      Config::SetCurrent(Config::MAIN_EMULATION_SPEED, 1.0f);
+    s_press_start = false;
+    s_step = Step::Start;
+  }
   s_ticks = ticks;
   if (s_step == Step::Done)
     return;
@@ -413,6 +430,7 @@ void ApplyFrame(const Core::CPUThreadGuard& guard)
 {
   if (!IsSymphonia())
     return;
+  s_mode = MMU::HostRead<u16>(guard, GAME_MODE);
   const bool wide = Config::Get(Config::SYMPHONIA_WIDESCREEN);
   Apply(guard, MAIN_VALUES, wide);
   const u32 world_60fps = Config::Get(Config::SYMPHONIA_WORLD_60FPS) ? WORLD_60FPS_ON : 0;
@@ -450,6 +468,63 @@ Status GetStatus()
 {
   const std::lock_guard lock(s_status_mutex);
   return s_status;
+}
+
+static s64 Now()
+{
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+void SetDisc(u32 number)
+{
+  s_disc = number;
+}
+
+void NoteCardWrite()
+{
+  s_card_written = Now();
+}
+
+static bool CanQuickSaveOrLoad(Core::System& system)
+{
+  const s64 written = s_card_written;
+  return IsSymphonia() && Core::IsRunning(system) && (written == 0 || Now() - written > CARD_REST);
+}
+
+static std::string QuickSavePath()
+{
+  return fmt::format("{}quick-disc{}.sav", File::GetUserPath(D_STATESAVES_IDX), s_disc.load() + 1);
+}
+
+QuickResult QuickSave(Core::System& system)
+{
+  const u16 mode = s_mode;
+  if (!CanQuickSaveOrLoad(system) ||
+      (mode != MODE_FIELD && mode != MODE_WORLD && mode != MODE_BATTLE))
+  {
+    return QuickResult::NotNow;
+  }
+  File::CreateFullPath(File::GetUserPath(D_STATESAVES_IDX));
+  State::SaveAs(system, QuickSavePath());
+  return QuickResult::Done;
+}
+
+QuickResult QuickLoad(Core::System& system)
+{
+  if (!CanQuickSaveOrLoad(system))
+    return QuickResult::NotNow;
+  const std::string path = QuickSavePath();
+  if (!File::Exists(path))
+    return QuickResult::NothingSaved;
+  State::LoadAs(system, path);
+  return QuickResult::Done;
+}
+
+u64 GetQuickSaveTime()
+{
+  return State::GetUnixTimeOfFile(QuickSavePath());
 }
 
 bool IsPressingStart()

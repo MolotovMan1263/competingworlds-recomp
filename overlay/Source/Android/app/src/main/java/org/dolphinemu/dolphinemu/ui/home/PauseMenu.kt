@@ -6,6 +6,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.text.format.DateUtils
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -18,6 +20,7 @@ import org.dolphinemu.dolphinemu.activities.EmulationActivity
 import org.dolphinemu.dolphinemu.features.settings.model.BooleanSetting
 import org.dolphinemu.dolphinemu.features.settings.model.IntSetting
 import org.dolphinemu.dolphinemu.features.settings.model.NativeConfig
+import java.text.DateFormat
 
 /** Grade Shop bonuses, with the values from Core/Symphonia.h. The game keeps them in its save data. */
 object Bonuses {
@@ -58,7 +61,9 @@ data class PauseState(
     val affection: List<Affection> = emptyList(),
     val fastForward: Boolean = false,
     /** Predicted pictures in between. Null when the device can't make or show them. */
-    val frameDoubling: Boolean? = null
+    val frameDoubling: Boolean? = null,
+    /** When this disc's quick save was made, or null if there is none. */
+    val quickSaved: String? = null
 )
 
 /** The menu over the paused game. */
@@ -77,6 +82,8 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
         fun give(gift: Gift): Boolean
         fun setAffection(character: Int, value: Int)
         fun setFastForward(on: Boolean)
+        fun quickSave()
+        fun quickLoad()
         fun openControls()
         fun setTouchButtons(shown: Boolean)
         fun setShowSpeed(shown: Boolean)
@@ -170,14 +177,16 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
 
     private fun buildMenu() {
         entry("resume", "Resume") { actions.resume() }
+        entry("quicksave", "Quick save") { actions.quickSave() }
+        entry("quickload", "Quick load", state.quickSaved ?: "None") {
+            if (state.quickSaved != null) twice("quickload") { actions.quickLoad() }
+        }
         entry("fast", "Fast forward", state.fastForward) { actions.setFastForward(!state.fastForward) }
         entry("bonuses", "Bonuses") { open(Page.BONUSES, "exp") }
         entry("cheats", "Cheats") { open(Page.CHEATS, Cheats.switches[0].first) }
         entry("display", "Display") { open(Page.DISPLAY, "resolution") }
         entry("controls", "Controls") { actions.openControls() }
-        entry("touch", "Touch buttons", state.touchButtons) { actions.setTouchButtons(!state.touchButtons) }
         entry("screenshot", "Take screenshot") { actions.takeScreenshot() }
-        entry("settings", "All settings") { actions.openAllSettings() }
         entry("exit", "Exit game") { twice("exit") { actions.exitGame() } }
     }
 
@@ -202,6 +211,8 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
         entry("blur", "Background blur", state.blur) { actions.setBlur(!state.blur) }
         state.lowerScreen?.let { shown -> entry("lower", "Lower screen", shown) { actions.setLowerScreen(!shown) } }
         entry("speed", "Show speed", state.showSpeed) { actions.setShowSpeed(!state.showSpeed) }
+        entry("touch", "Touch buttons", state.touchButtons) { actions.setTouchButtons(!state.touchButtons) }
+        entry("settings", "All settings") { actions.openAllSettings() }
         entry("back", "Back") { back() }
     }
 
@@ -263,6 +274,7 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
         val tag = list.findFocus()?.tag
         hint.color = if (asked != null) HomeColors.LOW else HomeColors.WHITE
         hint.text = when {
+            asked == "quickload" -> "What you did since then will be lost. Select again to go back."
             asked == "exit" -> "Progress since your last save will be lost. Select again to exit."
             asked != null -> "This can't be switched off again. Select again to do it."
             page == Page.BONUSES -> bonusHint(tag)
@@ -290,11 +302,17 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
         else "Select to make ${who.name} like Lloyd the most."
     }
 
+    private fun quickButton(key: Int, name: String) =
+        if (QuickSave.uses(key)) " In the game, hold ${Symbols.shown(context).word(name)}." else ""
+
     private fun menuHint(tag: Any?) = when (tag) {
         "bonuses" -> "Grade Shop bonuses, without finishing the game first."
         "fast" -> if (FastForward.usesL1) "3x speed. In the game, hold ${Symbols.shown(context).word("L1")}, or tap it to switch." else "3x speed."
         "cheats" -> "HP, TP, saving anywhere, affection and more."
-        "display" -> "Resolution, widescreen, 60 fps and blur."
+        "display" -> "Resolution, widescreen, 60 fps, touch buttons and more."
+        "quicksave" -> "Keeps this exact moment." + quickButton(KeyEvent.KEYCODE_BUTTON_THUMBL, "L3") + " Save in the game too."
+        "quickload" -> if (state.quickSaved == null) "There is no quick save for this disc yet."
+        else "Goes back to your quick save." + quickButton(KeyEvent.KEYCODE_BUTTON_THUMBR, "R3")
         "blur" -> "The game's soft focus on the scenery. Off is sharper."
         "back" -> "Return to the menu."
         "resolution" -> "Select to change. Higher is sharper but works the device harder."
@@ -355,7 +373,10 @@ class PauseFragment : Fragment(), PauseView.Actions {
                     .also { affection = it },
                 FastForward.active,
                 BooleanSetting.SYMPHONIA_FRAME_DOUBLING.boolean
-                    .takeIf { NativeLibrary.CanDoubleFrames() && FastScreen.mode(game) != null }
+                    .takeIf { NativeLibrary.CanDoubleFrames() && FastScreen.mode(game) != null },
+                NativeLibrary.GetSymphoniaQuickSaveTime().takeIf { it > 0 }?.let {
+                    DateUtils.formatSameDayTime(it, System.currentTimeMillis(), DateFormat.SHORT, DateFormat.SHORT).toString()
+                }
             )
         )
     }
@@ -410,6 +431,16 @@ class PauseFragment : Fragment(), PauseView.Actions {
     override fun setFastForward(on: Boolean) {
         FastForward.lock(on)
         refresh()
+    }
+
+    override fun quickSave() {
+        game.closePauseMenu()
+        game.say(QuickSave.save())
+    }
+
+    override fun quickLoad() {
+        game.closePauseMenu()
+        game.say(QuickSave.load())
     }
 
     /** Returns true if this only went back a page. */

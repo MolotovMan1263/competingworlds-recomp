@@ -2,6 +2,8 @@
 
 package org.dolphinemu.dolphinemu.ui.home
 
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import org.dolphinemu.dolphinemu.NativeLibrary
 import org.dolphinemu.dolphinemu.features.input.model.controlleremu.EmulatedController
@@ -106,10 +108,7 @@ object FastForward {
         held = false
     }
 
-    private fun isL1Free() = PadControl.entries.none { control ->
-        val group = EmulatedController.getGcPad(0).getGroup(control.group)
-        control.inputs.any { "Button L1" in group.getControl(it).getControlReference().getExpression() }
-    }
+    private fun isL1Free() = isFree("Button L1")
 
     /** Returns true if this was the fast forward button. */
     fun takeKey(event: KeyEvent): Boolean {
@@ -127,6 +126,61 @@ object FastForward {
     }
 
     private fun apply() = setSpeed(if (active) SPEED else 1f)
+}
+
+/** Whether no game button uses this input. */
+private fun isFree(input: String) = PadControl.entries.none { control ->
+    val group = EmulatedController.getGcPad(0).getGroup(control.group)
+    control.inputs.any { input in group.getControl(it).getControlReference().getExpression() }
+}
+
+/** One save that can be made anywhere: holding L3 makes it and holding R3 goes back to it. */
+object QuickSave {
+    const val HOLD_MS = 1000L
+
+    /** Replaced in tests. */
+    var save: () -> Int = NativeLibrary::QuickSaveSymphonia
+    var load: () -> Int = NativeLibrary::QuickLoadSymphonia
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val free = mutableMapOf<Int, Boolean>()
+
+    /** False when the button has been given to a game button. */
+    fun uses(key: Int) = free.getOrPut(key) { isFree(if (key == KeyEvent.KEYCODE_BUTTON_THUMBL) "Button L3" else "Button R3") }
+
+    fun setUses(key: Int, on: Boolean) {
+        free[key] = on
+    }
+
+    /** Call when the game appears, because the buttons may have changed. */
+    fun checkButtons() = free.clear()
+
+    /** Forgets a hold, such as when a menu opens. */
+    fun release() = handler.removeCallbacksAndMessages(null)
+
+    /** Returns true if this was one of the two buttons. [say] gets what to tell the player once it was held long enough. */
+    fun takeKey(event: KeyEvent, say: (String) -> Unit): Boolean {
+        val key = event.keyCode
+        if (key != KeyEvent.KEYCODE_BUTTON_THUMBL && key != KeyEvent.KEYCODE_BUTTON_THUMBR || !uses(key)) return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            release()
+            handler.postDelayed({ say(if (key == KeyEvent.KEYCODE_BUTTON_THUMBL) save() else load()) }, HOLD_MS)
+        } else if (event.action == KeyEvent.ACTION_UP) {
+            release()
+        }
+        return true
+    }
+
+    fun save() = when (save.invoke()) {
+        0 -> "Quick saved."
+        else -> "Quick saving works while you walk around, in scenes and in battle."
+    }
+
+    fun load() = when (load.invoke()) {
+        0 -> "Quick save loaded."
+        1 -> "There is no quick save for this disc yet."
+        else -> "Wait until the game has finished saving."
+    }
 }
 
 /** Older versions of the saves, which Core/HW/GCMemcard/GCMemcardDirectory.cpp keeps when the game saves. */

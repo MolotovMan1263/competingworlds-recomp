@@ -11,7 +11,7 @@ enum class GearSlot(val title: String, val kind: String) {
 }
 
 /**
- * The rest of a .gci save: gear, the bag, money, Grade, affection, cooking, titles and mystic artes. [SaveWeapons] has the weapons.
+ * The rest of a .gci save: gear, the bag, money, Grade, affection, cooking, titles, levels, techs and EX Skills. [SaveWeapons] has the weapons.
  * Works on bytes and never touches the disk. recomp/items.py does the same for the PC launcher.
  */
 object SaveItems {
@@ -161,6 +161,120 @@ object SaveItems {
         MysticArte(2, "Indignation Judgment", 248, 36), MysticArte(3, "Sacred Light", 222, 25)
     )
 
+    /**
+     * [place] is where it is in the game's list of this character's artes. [level] is what it takes, or 0 when the story gives it.
+     * [kind] is T or S for the two types that a tech can grow into, and * when it is learned at that level by itself.
+     */
+    class Tech(val who: Int, val place: Int, val arte: Int, val name: String, val level: Int, val kind: String)
+
+    /** In the game's order. - is never used, or a mystic arte. */
+    val techs: List<List<Tech>> = """
+1 Demon Fang 1*|2 Double Demon Fang 16T|4 Fierce Demon Fang 16S|3 Demonic Chaos 50T|5 Demonic Circle 50S|6 Tiger Blade 9*|
+7 Tiger Rage 27T|8 Heavy Tiger Blade 27S|9 Twin Tiger Blade 54S|10 Sonic Thrust 4*|11 Hurricane Thrust 18T|12 Super Sonic Thrust 18S|
+13 Sword Rain 7*|14 Sword Rain: Alpha 21T|16 Sonic Sword Rain 21S|15 Sword Rain: Beta 58T|17 Tempest 11*|18 Omega Tempest 24T|
+19 Psi Tempest 24S|20 Beast 14*|21 Raging Beast 30T|22 Hunting Beast 30S|29 Rising Falcon 40*|-|-|-|24 Demonic Thrust 32|
+23 Demonic Tiger Blade 35|26 Tempest Thrust 38|27 Tempest Beast 41|25 Raining Tiger Blade 44|28 Beast Sword Rain 47|34 Guardian 0
+#
+35 Ray Thrust 1*|36 Dual Ray Thrust 15T|37 Triple Ray Thrust 36T|38 Ray Satellite 15S|39 Triple Ray Satellite 36S|40 Pow Hammer 8*|
+41 Pow Pow Hammer 18T|42 Hammer Rain 44T|43 Para Ball 18S|44 Torrential Para Ball 44S|45 Ring Whirlwind 12*|46 Ring Cyclone 40T|-|
+48 Whirlwind Rush 40S|-|223 Item Thief 10*|224 Item Rover 28*|50 Grand Chariot 32|-|52 Stardust Cross 50|-|-|-|202 Damage Guard 0|
+56 Angel Feathers 0|57 Holy Song 0|59 Sacrifice 0|58 Judgment 0
+#
+62 Aqua Edge 7*|63 Spread 17T|65 Aqua Laser 17S|64 Tidal Wave 38T|66 Fire Ball 1*|67 Eruption 23T|69 Flame Lance 23S|68 Explosion 56T|
+70 Wind Blade 5*|71 Air Thrust 20T|73 Air Blade 20S|72 Cyclone 50T|74 Stone Blast 3*|75 Stalagmite 14T|77 Grave 14S|76 Ground Dasher 46T|
+78 Lightning 9*|81 Thunder Blade 26T|79 Spark Wave 26S|80 Indignation 60T|82 Icicle 11*|83 Ice Tornado 29T|84 Freeze Lancer 29S|
+85 Raging Mist 35T|90 Gravity Well 42T|88 Spiral Flare 35S|89 Thunder Arrow 40S|86 Dreaded Wave 32*|91 Atlas 48S|92 Absolute 44S|
+93 Earth Bite 53S|94 Prism Sword 58S|95 Meteor Storm 0|-|-|203 Force Field 0
+#
+98 First Aid 1*|100 Heal 26S|119 Cure 42S|99 Nurse 26T|120 Healing Circle 42T|122 Revitalize 50T|121 Resurrection 0|123 Revive 50S|
+101 Recover 12*|102 Purify 32T|103 Restore 32S|104 Dispel 16*|105 Nullify 38T|106 Anti-Magic 38S|107 Sharpness 14*|108 Acuteness 35T|
+109 Keenness 35S|110 Barrier 10*|111 Field Barrier 29T|112 Permaguard 29S|116 Charge 8*|113 Photon 18*|114 Ray 46T|115 Holy Lance 46S|-|-|
+203 Force Field 0
+#
+125 Pyre Seal 1*|126 Power Seal 1*|127 Power Seal Pinion 37T|128 Power Seal Absolute 37S|129 Serpent Seal 34*|130 Serpent Seal Pinion 52T|
+131 S. Seal Absolute 52S|132 Mirage Seal 26*|133 Mirage Seal Pinion 44T|134 M. Seal Absolute 44S|135 Life Seal 22*|136 Spirit Seal 30*|
+140 Force Seal 40*|141 Demon Seal 60*|142 Purgatory Seal 48*|143 Cyclone Seal 56*|204 Guardian Seal 0|137 S. Seal: Fire 0|
+229 S. Seal: Water 0|230 S. Seal: Wind 0|231 S. Seal: Light 0|138 T. Seal: Earth 0|232 T. Seal: Ice 0|233 T. Seal: Lightning 0|
+234 T. Seal: Darkness 0|139 Summon: Corrine 0|235 Summon: Fire 0|236 Summon: Water 0|237 Summon: Wind 0|238 Summon: Light 0|
+239 Summon: Earth 0|240 Summon: Ice 0|241 Summon: Lightning 0|242 Summon: Darkness 0|243 Summon: Origin 0|244 Summon: Birth 0|
+245 Summon: Heart 0
+#
+207 Demon Fang 1*|208 Double Demon Fang 15T|209 Fierce Demon Fang 15S|210 Sonic Thrust 5*|211 Hurricane Thrust 28T|
+212 Super Sonic Thrust 28S|145 Light Spear 23*|146 Victory Light Spear 43T|147 Light Spear Cannon 43S|148 Hell Pyre 40|
+149 Lightning Blade 37|151 S. Lightning Blade 52|150 Demon Spear 49|-|-|34 Guardian 0|213 Fire Ball 1*|214 Eruption 31*|215 Wind Blade 8*|
+216 Air Thrust 18*|217 Stone Blast 10*|218 Grave 34*|219 Lightning 12*|220 Thunder Blade 21*|221 First Aid 1*|117 Healing Stream 46|
+118 Healing Wind 26|-|58 Judgment 0
+#
+154 Destruction 1*|155 Deadly Destruction 39T|156 Infinite Destruction 56T|157 Fiery Destruction 39S|-|159 Punishment 25*|
+160 Dual Punishment 36T|161 Rising Punishment 44T|162 Finality Punishment 36S|163 Infliction 1*|164 Dual Infliction 33T|
+173 Endless Infliction 40T|165 Resolute Infliction 33S|-|167 Devastation 28*|168 Finite Devastation 42T|169 Mass Devastation 42S|
+175 Eternal Devastation 54S|170 Fiery Infliction 48|171 Eternal Damnation 51|172 Beast 1*|-|205 Earthly Protection 0
+#
+192 Healer 39*|193 Chi Healer 52T|194 Grand Healer 52S|176 Crescent Moon 1*|177 Spin Kick 1*|178 Triple Kick 38*|179 Wolverine 60*|-|-|
+182 Swallow Kick 31*|183 Swallow Dance 40T|184 Dragon Dance 40S|185 Eagle Dive 1*|186 Eagle Rage 43T|187 Eagle Fall 43S|
+188 Rising Dragon 34*|189 Dragon Fury 46T|190 Dragon Rage 46S|191 Heaven's Charge 49*|195 Triple Rage Kick 55|-|
+197 Crescent Dark Moon 57*|-|-|-|201 Mirage 1*|206 Bastion 0
+#
+207 Demon Fang 1*|208 Double Demon Fang 15T|209 Fierce Demon Fang 15S|210 Sonic Thrust 5*|211 Hurricane Thrust 28T|
+212 Super Sonic Thrust 28S|145 Light Spear 23*|146 Victory Light Spear 43T|147 Light Spear Cannon 43S|148 Hell Pyre 40|
+149 Lightning Blade 37|151 S. Lightning Blade 52|150 Demon Spear 49|-|-|34 Guardian 0|213 Fire Ball 1*|214 Eruption 31*|215 Wind Blade 8*|
+216 Air Thrust 18*|217 Stone Blast 10*|218 Grave 34*|219 Lightning 12*|220 Thunder Blade 21*|221 First Aid 1*|117 Healing Stream 46|
+118 Healing Wind 26|-|252 Judgment 0
+""".split("#").mapIndexed { who, rows ->
+        rows.trim().replace("\n", "").split("|").mapIndexedNotNull { place, row ->
+            Regex("""(\d+) (.+) (\d+)([*TS]?)""").matchEntire(row)?.destructured?.let { (arte, name, level, kind) ->
+                Tech(who, place, arte.toInt(), name, level.toInt(), kind)
+            }
+        }
+    }
+
+    /** The EXP that each level takes, from level 1. */
+    private val exp = """
+0 107 291 540 858 1249 1727 2297 2971 3754 4660 5693 6867 8187 9665 11306 13114 15093 17247 19580 22097 24800 27694 30783 34071 37562
+41251 45130 49194 53437 57853 62446 67221 72180 77328 82669 88207 93946 99891 106044 112410 118993 125797 132826 140084 147576 155304
+163273 171487 179950 188666 197640 206874 216373 226141 236182 246500 257100 267984 279157 290623 302386 314450 326820 339498 352489
+365797 379426 393380 407663 422280 437233 452527 468166 484154 500495 517194 534253 551677 569470 587636 606179 625104 644413 664111
+684202 704690 725579 746874 768577 790693 813226 836180 859559 883367 907609 932287 957406 982970 1008983 1035449 1062222 1089303 1116696
+1144404 1172430 1200777 1229449 1258447 1287775 1317436 1347433 1377769 1408448 1439471 1470842 1502564 1534640 1567073 1599866 1633023
+1666545 1700436 1734699 1769337 1804353 1839751 1875532 1911700 1948258 1985209 2022556 2060303 2098451 2137004 2175965 2215337 2255123
+2295327 2335950 2376996 2418468 2460369 2502702 2545470 2588677 2632324 2676415 2720953 2765941 2811382 2857280 2903636 2950454 2997737
+3045488 3093710 3142407 3191580 3241233 3291369 3341991 3393102 3444706 3496804 3549400 3602497 3656098 3710206 3764824 3819956 3875603
+3931769 3988457 4045670 4103411 4161684 4220490 4279833 4339716 4400142 4461114 4522636 4584709 4647337 4710523 4774270 4838581 4903460
+4968908 5034929 5101526 5168702 5236460 5304803 5373735 5443257 5513373 5584086 5655399 5727315 5799635 5872359 5945490 6019030 6092981
+6167345 6242125 6317321 6392936 6468972 6545431 6622315 6699627 6777367 6855538 6934142 7013181 7092657 7172572 7252929 7333728 7414972
+7496663 7578803 7661394 7744439 7827938 7911894 7996309 8081185 8166524 8252329 8338600 8425340 8512551 8600235 8688394 8777031 8866146
+8955742 9045821 9136385 9227436 9318976 9411008 9503532 9596551 9690067 9999999
+""".trim().split(Regex("\\s+")).map { it.toInt() }
+
+    /** Max HP, max TP, strength, defense, intelligence, evasion and accuracy. */
+    private val ownStats = listOf(0x26, 0x28, 0x2A, 0x2C, 0x34, 0x32, 0x30)
+
+    /** For each of them: what a level-up always adds, and the most that luck adds to it. */
+    private val growth = listOf(
+        listOf(58, 7, 4, 2, 38, 12, 20, 4, 12, 8, 7, 6, 7, 6),
+        listOf(50, 7, 6, 2, 28, 10, 18, 4, 20, 6, 6, 6, 5, 7),
+        listOf(38, 10, 5, 2, 18, 10, 16, 5, 35, 7, 5, 6, 5, 5),
+        listOf(40, 8, 6, 2, 22, 10, 16, 5, 36, 6, 4, 6, 4, 6),
+        listOf(45, 10, 6, 2, 30, 13, 18, 6, 24, 8, 6, 7, 6, 8),
+        listOf(52, 6, 5, 1, 36, 11, 19, 5, 30, 6, 6, 6, 6, 6),
+        listOf(60, 8, 5, 1, 44, 10, 20, 6, 28, 4, 5, 6, 5, 6),
+        listOf(52, 8, 5, 1, 36, 13, 19, 4, 30, 4, 8, 6, 8, 6),
+        listOf(52, 6, 5, 1, 36, 11, 19, 5, 30, 6, 6, 6, 6, 6)
+    )
+
+    /** About what everyone has at level 1. */
+    private val start = listOf(
+        listOf(205, 26, 444, 160, 400, 644, 760),
+        listOf(172, 32, 340, 100, 500, 680, 650),
+        listOf(140, 52, 280, 81, 603, 502, 498),
+        listOf(156, 47, 313, 96, 656, 406, 507),
+        listOf(176, 42, 340, 100, 500, 700, 700),
+        listOf(190, 42, 400, 120, 500, 500, 680),
+        listOf(240, 22, 480, 200, 400, 550, 600),
+        listOf(220, 30, 420, 100, 300, 680, 800),
+        listOf(312, 53, 499, 181, 501, 603, 680)
+    )
+
     /** [adds] is what a level-up adds while it is worn: HP and TP, and then in tenths the rest of [TITLE_STATS]. */
     class Title(val who: Int, val number: Int, val name: String, private val adds: List<Int>) {
         /** The costume that comes with it, or 0. */
@@ -232,6 +346,7 @@ Battle God 3 0 2 0 1|War God 10 0 0 0 10 0 5|Tetra Slash 2 0 2
     const val MOST_GALD = 99_999_999
     const val MOST_GRADE = 999_999
     const val MOST_AFFECTION = 9999
+    const val MOST_LEVEL = 250
     const val RECIPES = 24
     private const val MASTERED = 8
     private const val SHOWN = 0x40 + 0x2040 // what the Load screen shows: +0x14 Gald, +0x98 a line for each character
@@ -243,8 +358,14 @@ Battle God 3 0 2 0 1|War God 10 0 0 0 10 0 5|Tetra Slash 2 0 2
     private const val COOKING = 0xF4
     private const val BALANCE = 0x24
     private const val TITLE = 0x0E
+    private const val LEVEL = 0x10
     private const val COSTUME = 0x11
+    private const val HAS_EXP = 0x18
     private const val OWNED = 0x20
+    private const val EX_SLOTS = 0xEA // the gems in the four slots
+    private const val ANY_SKILL: Byte = 5 // an EX Gem Max there
+    private const val COMBINED = 0x110 // which combinations of skills are known
+    private const val ALL_COMBINED = 0xFFFFFF
     private const val FLAGS = SAVE + 3229 // of the story, one bit each
     private const val VARIABLES = SAVE + 8128 // of the story, four bytes each
     private const val LEARNED = 0x68 // three lists: learned, seen in the menu, and allowed for the computer
@@ -335,15 +456,87 @@ Battle God 3 0 2 0 1|War God 10 0 0 0 10 0 5|Tetra Slash 2 0 2
 
     /** Off does what the game's own Forget does. */
     fun setMystic(save: ByteArray, one: MysticArte, on: Boolean): ByteArray = SaveWeapons.change(save) { data ->
-        val bit = 1L shl one.place
+        if (on) teach(data, one.who, listOf(one.place)) else forget(data, one.who, one.place, one.arte)
+    }
+
+    private fun teach(data: ByteBuffer, who: Int, places: Iterable<Int>) {
+        val bits = places.fold(0L) { all, place -> all or (1L shl place) }
         for (list in 0 until 3) {
-            val at = MEMBERS + one.who * MEMBER_SIZE + LEARNED + list * 8
-            data.putLong(at, if (on) data.getLong(at) or bit else data.getLong(at) and bit.inv())
+            val at = MEMBERS + who * MEMBER_SIZE + LEARNED + list * 8
+            data.putLong(at, data.getLong(at) or bits)
+        }
+    }
+
+    private fun forget(data: ByteBuffer, who: Int, place: Int, arte: Int) {
+        for (list in 0 until 3) {
+            val at = MEMBERS + who * MEMBER_SIZE + LEARNED + list * 8
+            data.putLong(at, data.getLong(at) and (1L shl place).inv())
         }
         // Others can have it on a shortcut.
-        if (!on) for (who in SaveWeapons.people.indices) for (button in 0 until 6) {
-            val at = MEMBERS + who * MEMBER_SIZE + BUTTONS + button * 2
-            if (data.getShort(at).toInt() == one.arte) data.putShort(at, 0)
+        for (other in SaveWeapons.people.indices) for (button in 0 until 6) {
+            val at = MEMBERS + other * MEMBER_SIZE + BUTTONS + button * 2
+            if (data.getShort(at).toInt() == arte) data.putShort(at, 0)
+        }
+    }
+
+    fun knows(save: ByteArray, one: Tech): Boolean =
+        ByteBuffer.wrap(save).getLong(MEMBERS + one.who * MEMBER_SIZE + LEARNED) shr one.place and 1L != 0L
+
+    fun setTech(save: ByteArray, one: Tech, on: Boolean): ByteArray = SaveWeapons.change(save) { data ->
+        if (on) teach(data, one.who, listOf(one.place)) else forget(data, one.who, one.place, one.arte)
+    }
+
+    /** All techs that take a level. The ones from the story, such as summons, have to be chosen one by one. */
+    fun teachAll(save: ByteArray, people: Iterable<Int>): ByteArray = SaveWeapons.change(save) { data ->
+        for (who in people) teach(data, who, techs[who].filter { it.level > 0 }.map { it.place })
+    }
+
+    fun level(save: ByteArray, who: Int): Int = save[MEMBERS + who * MEMBER_SIZE + LEVEL].toInt() and 0xFF
+
+    /** What this character has of a stat at a level, with average luck and no titles. */
+    private fun typical(who: Int, which: Int, level: Int): Int {
+        val value = start[who][which] + (level - 1) * growth[who][which * 2] + (level - 1) * growth[who][which * 2 + 1] / 2
+        return minOf(value, mostOf(which))
+    }
+
+    private fun mostOf(which: Int) = when (which) { 0 -> 9999; 1 -> 999; else -> 32767 }
+
+    /** Raises or lowers the stats by what the levels are worth, and teaches what comes with them. Techs aren't forgotten. */
+    fun setLevel(save: ByteArray, people: Iterable<Int>, value: Int): ByteArray = SaveWeapons.change(save) { data ->
+        val new = value.coerceIn(1, MOST_LEVEL)
+        for (who in people) {
+            val old = level(save, who)
+            if (old == new || old !in 1..MOST_LEVEL) continue
+            val member = MEMBERS + who * MEMBER_SIZE
+            ownStats.forEachIndexed { i, place ->
+                val stat = data.getShort(member + place) - typical(who, i, old) + typical(who, i, new)
+                data.putShort(member + place, stat.coerceIn(1, mostOf(i)).toShort())
+            }
+            val shown = SHOWN + 0x98 + who * 0x1C
+            if ((0 until 13).all { data.get(shown + it) == data.get(member + it) }) data.put(shown + 13, new.toByte())
+            data.put(member + LEVEL, new.toByte()).putInt(member + HAS_EXP, exp[new - 1])
+            val seen = data.getLong(member + LEARNED + 8)
+            teach(data, who, techs[who].filter { it.kind == "*" && it.level <= new && seen shr it.place and 1L == 0L }.map { it.place })
+            data.putShort(member + 0x12, 9999).putShort(member + 0x14, 999) // refresh lowers them to the most there can be
+            refresh(data, who)
+        }
+    }
+
+    val exGems = listOf(40, 41, 42, 43, 496)
+
+    /** Whether this character can choose from all of their EX Skills in all four slots, and knows every combination. */
+    fun exOpen(save: ByteArray, who: Int): Boolean {
+        val data = ByteBuffer.wrap(save)
+        val at = MEMBERS + who * MEMBER_SIZE
+        return (0 until 4).all { save[at + EX_SLOTS + it] == ANY_SKILL } && data.getInt(at + COMBINED) and ALL_COMBINED == ALL_COMBINED
+    }
+
+    /** Puts an EX Gem Max into every slot. The skills that are chosen now stay. Combinations still need the right skills. */
+    fun openEx(save: ByteArray, people: Iterable<Int>): ByteArray = SaveWeapons.change(save) { data ->
+        for (who in people) {
+            val at = MEMBERS + who * MEMBER_SIZE
+            for (slot in 0 until 4) data.put(at + EX_SLOTS + slot, ANY_SKILL)
+            data.putInt(at + COMBINED, data.getInt(at + COMBINED) or ALL_COMBINED)
         }
     }
 

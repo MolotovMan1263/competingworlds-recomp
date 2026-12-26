@@ -51,6 +51,23 @@ enum class Gift : u32
 };
 bool Give(Core::System& system, Gift gift);
 
+// One quick save for each disc, because the game can't go on with the other one.
+enum class QuickResult : u32
+{
+  Done = 0,
+  NothingSaved = 1,
+  // Only while walking around, in scenes and in battle, and never while the game writes a real save.
+  NotNow = 2,
+};
+QuickResult QuickSave(Core::System& system);
+QuickResult QuickLoad(Core::System& system);
+// When the quick save of this disc was made, in milliseconds since 1970. 0 if there is none.
+u64 GetQuickSaveTime();
+
+// Called when a disc is inserted, and whenever the game writes to the memory card.
+void SetDisc(u32 number);
+void NoteCardWrite();
+
 // True while the intro skip wants the first controller's Start button held.
 bool IsPressingStart();
 

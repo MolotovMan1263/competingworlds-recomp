@@ -56,7 +56,9 @@ class HomeScreenTest {
         override fun openAffection() { calls += "affection" }
         override fun openCooking() { calls += "cooking" }
         override fun openTitles() { calls += "titles" }
-        override fun openMystic() { calls += "mystic" }
+        override fun openLevels() { calls += "levels" }
+        override fun openTechs() { calls += "techs" }
+        override fun openEx() { calls += "ex" }
         override fun setAwake(on: Boolean) { calls += "awake $on" }
         override fun startBuild() { calls += "build" }
         override fun stopBuild() { calls += "stop" }
@@ -265,8 +267,41 @@ class HomeScreenTest {
     }
 
     @Test
+    fun quickSave() {
+        val said = mutableListOf<String>()
+        var result = 0
+        QuickSave.save = { result }
+        QuickSave.load = { result }
+        val l3 = android.view.KeyEvent.KEYCODE_BUTTON_THUMBL
+        val r3 = android.view.KeyEvent.KEYCODE_BUTTON_THUMBR
+        QuickSave.setUses(l3, true)
+        QuickSave.setUses(r3, true)
+        fun key(action: Int, key: Int, repeat: Int = 0) = QuickSave.takeKey(android.view.KeyEvent(0, 0, action, key, repeat)) { said += it }
+        fun wait(ms: Long) = ShadowLooper.idleMainLooper(ms, java.util.concurrent.TimeUnit.MILLISECONDS)
+        // Too short.
+        assertTrue(key(0, l3)); wait(600); assertTrue(key(1, l3)); wait(2000)
+        assertTrue(said.isEmpty())
+        // Long enough, and only once.
+        key(0, l3); wait(600); key(0, l3, 1); wait(5000); key(1, l3)
+        assertEquals(listOf("Quick saved."), said)
+        // The menu opens during a hold.
+        key(0, r3); QuickSave.release(); wait(2000)
+        assertEquals(1, said.size)
+        result = 1
+        key(0, r3); wait(1100); key(1, r3)
+        result = 2
+        key(0, r3); wait(1100); key(1, r3)
+        assertEquals(listOf("There is no quick save for this disc yet.", "Wait until the game has finished saving."), said.drop(1))
+        QuickSave.setUses(l3, false)
+        assertFalse(key(0, l3))
+        assertFalse(key(0, android.view.KeyEvent.KEYCODE_BUTTON_A))
+        QuickSave.setUses(l3, true)
+    }
+
+    @Test
     fun pauseMenu() {
         FastForward.usesL1 = true
+        for (key in listOf(android.view.KeyEvent.KEYCODE_BUTTON_THUMBL, android.view.KeyEvent.KEYCODE_BUTTON_THUMBR)) QuickSave.setUses(key, true)
         val seen = mutableListOf<String>()
         val activity = Robolectric.buildActivity(Activity::class.java).setup().visible().get()
         activity.actionBar?.hide()
@@ -282,6 +317,8 @@ class HomeScreenTest {
             override fun give(gift: Gift): Boolean { seen += gift.name; return true }
             override fun setAffection(character: Int, value: Int) { seen += "love$character=$value" }
             override fun setFastForward(on: Boolean) { seen += "fast$on" }
+            override fun quickSave() { seen += "save" }
+            override fun quickLoad() { seen += "load" }
             override fun openControls() { seen += "controls" }
             override fun setTouchButtons(shown: Boolean) { seen += "touch$shown" }
             override fun setShowSpeed(shown: Boolean) { seen += "speed$shown" }
@@ -306,6 +343,19 @@ class HomeScreenTest {
         layOut(frame)
         assertEquals("resume", view.findFocus()?.tag)
         shoot(frame, "10-pause")
+        // Nothing to load yet, then only after asking.
+        view.findViewWithTag<View>("quickload").requestFocus()
+        repeat(2) { view.findFocus().performClick() }
+        assertEquals(1, seen.size)
+        view.render(PauseState(resolution = 3, quickSaved = "14:32"))
+        layOut(frame)
+        view.findFocus().performClick()
+        assertEquals(1, seen.size)
+        shoot(frame, "10-pause-load")
+        view.findFocus().performClick()
+        assertEquals("load", seen.removeAt(1))
+        view.findViewWithTag<View>("quicksave").performClick()
+        assertEquals("save", seen.removeAt(1))
         view.findViewWithTag<View>("display").requestFocus()
         view.findFocus().performClick()
         layOut(frame)
@@ -455,7 +505,7 @@ class HomeScreenTest {
     }
 
     /** A made-up save that [SaveWeapons] accepts: everyone has the first weapon they can use. */
-    private fun weaponSave(): ByteArray {
+    fun weaponSave(): ByteArray {
         val bytes = saveFile()
         val data = java.nio.ByteBuffer.wrap(bytes)
         SaveWeapons.people.indices.forEach { who ->
@@ -463,6 +513,7 @@ class HomeScreenTest {
             data.putShort(0x40 + 0x2200 + 0x2B8 + who * 0x118 + 0x4A, first.item.toShort())
             data.putShort(0x40 + 0x2200 + 0x2B8 + who * 0x118 + 0x3C, (50 + first.stats[0]).toShort())
             data.putShort(0x40 + 0x2200 + 0x2B8 + who * 0x118 + 0x2A, 500) // their own attack, times 10
+            data.put(0x40 + 0x2200 + 0x2B8 + who * 0x118 + 0x10, 1) // level
         }
         return SaveWeapons.sign(bytes)
     }
@@ -564,15 +615,20 @@ class HomeScreenTest {
 
     @Test
     fun editPage() {
-        val state = ready.copy(edit = EditState(2, SaveItems.MOST_GALD, SaveItems.MOST_GRADE, 9, 4, 157), weapons = WeaponState(2, List(9) { 154 }, List(9) { 0 }, false))
+        val state = ready.copy(edit = EditState(2, SaveItems.MOST_GALD, SaveItems.MOST_GRADE, 9, 241, 157, 9, 100..250), weapons = WeaponState(2, List(9) { 154 }, List(9) { 0 }, false))
         val view = home(state)
         view.show(HomeSection.EDIT)
         layOut(view)
         assertEquals("weapons", view.findFocus()?.tag)
         shoot(view, "12-edit")
-        val wanted = listOf("gear", "items", "gald", "grade", "affection", "cooking", "titles", "mystic")
+        val wanted = listOf("gear", "items", "gald", "grade", "affection", "cooking", "titles", "levels", "techs", "ex")
         for (tag in wanted) {
-            view.press(View.FOCUS_DOWN)
+            if (tag == "cooking") {
+                view.press(View.FOCUS_RIGHT)
+                repeat(5) { view.press(View.FOCUS_UP) }
+            } else {
+                view.press(View.FOCUS_DOWN)
+            }
             val row = view.findFocus()
             assertEquals(tag, row?.tag)
             assertTrue(row.height >= 60 && row.bottom <= (row.parent as View).height)
@@ -610,11 +666,16 @@ class HomeScreenTest {
                 "cook" -> SaveItems.master(save, listOf(a))
                 "title" -> SaveItems.setTitle(save, SaveItems.titles[a].first { it.number == b })
                 "titles" -> SaveItems.unlockTitles(save)
+                "ex" -> SaveItems.openEx(save, if (a < 9) listOf(a) else 0..8)
                 "mystic" -> SaveItems.setMystic(save, SaveItems.mysticArtes[a], b == 1)
+                "level" -> SaveItems.setLevel(save, if (a < 9) listOf(a) else 0..8, b)
+                "tech" -> SaveItems.setTech(save, SaveItems.techs[a].first { it.place == b }, c == 1)
+                "teach" -> SaveItems.teachAll(save, if (a < 9) listOf(a) else 0..8)
                 else -> error(line)
             }
             assertEquals(line, parts[5], hash(made))
             if (parts[1] == "title") assertEquals(parts[6], SaveItems.titles[a].first { it.number == b }.let { "${it.name}: ${it.about}" })
+            if (parts[1] == "tech") assertEquals(parts[6], SaveItems.techs[a].first { it.place == b }.let { "${it.arte} ${it.name} ${it.level}${it.kind}" })
             if (parts[1] == "wear") assertEquals(parts[6], SaveItems.name(c) + ": " + SaveItems.about(c))
         }
         println("items compared: ${lines.size}")
@@ -633,6 +694,14 @@ class HomeScreenTest {
             assertEquals(listOf(one), SaveItems.mysticArtes.filter { SaveItems.mystic(on, it) })
             assertArrayEquals(before, SaveItems.setMystic(on, one, false))
         }
+        val raised = SaveItems.setLevel(before, 0..8, 999)
+        assertTrue((0..8).all { SaveItems.level(raised, it) == SaveItems.MOST_LEVEL })
+        assertEquals(1, SaveItems.level(SaveItems.setLevel(raised, listOf(4), 0), 4))
+        val demonFang = SaveItems.techs[0][0]
+        assertTrue(SaveItems.knows(raised, demonFang))
+        assertFalse(SaveItems.knows(SaveItems.setTech(raised, demonFang, false), demonFang))
+        val skilled = SaveItems.openEx(before, listOf(3))
+        assertEquals(listOf(3), (0..8).filter { SaveItems.exOpen(skilled, it) })
         assertTrue(runCatching { SaveItems.setAffection(before, 0, 5) }.isFailure)
         assertTrue(runCatching { SaveItems.wear(before, 0, GearSlot.ARMOR, 291) }.isFailure) // Colette's
         assertEquals("+10% attack", SaveItems.about(418))

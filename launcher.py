@@ -39,7 +39,9 @@ KEYS = {"Up": "UP", "Down": "DOWN", "Left": "LEFT", "Right": "RIGHT", "Return": 
 LONGEST = 12  # entries in a column, before a list gets pages
 # Where Back leads from pages that aren't opened from the home screen.
 BACK = {"textures": "display", "slot": "saves", "edit": "slot", "weapons": "edit", "weapon": "weapons", "power": "weapon", "gear": "edit",
-        "worn": "gear", "piece": "worn", "items": "edit", "kind": "items", "affection": "edit", "cooking": "edit", "titles": "edit", "title": "titles", "mystic": "edit"}
+        "worn": "gear", "piece": "worn", "items": "edit", "kind": "items", "affection": "edit", "cooking": "edit", "titles": "edit", "title": "titles", "levels": "edit",
+        "techs": "edit", "tech": "techs", "mystic": "techs",
+        "ex": "edit"}
 EDITS = {"number", *BACK} - {"textures", "slot"}  # pages that need the save in the open slot
 PAD_COMMANDS = {"Button A": "act", "Button B": "back", "Pad N": "up", "Pad S": "down", "Pad W": "left", "Pad E": "right",
                 "Left Y+": "up", "Left Y-": "down", "Left X-": "left", "Left X+": "right"}
@@ -67,6 +69,7 @@ class Number:
     steps: tuple
     most: int
     came: str = "edit"  # the page to go back to
+    least: int = 0
 
 
 class Work:
@@ -334,8 +337,11 @@ class Launcher:
             Row("Cooking", f"{cooks} of 9 are masters", lambda: self.go("cooking"), "Master every recipe. You still have to find the recipes in the game."),
             Row("Titles", f"{owned} of {sum(map(len, items.TITLES))}", lambda: self.go("titles"),
                 "Unlock titles and choose who wears which. Some change the costume, and most add something at each level-up."),
-            Row("Mystic artes", f"{sum(items.mystic(data, who) for who in items.MYSTIC)} of {len(items.MYSTIC)} on", lambda: self.go("mystic"),
-                "Puts the hidden artes into the game's Tech menu, where you can choose a button for them.")]
+            Row("Levels", self.levels(data), lambda: self.go("levels"), "Raise or lower anyone's level, with the stats and techs that come with it."),
+            Row("Techs", f"{sum(self.known(data, who) for who in range(9))} of {sum(map(len, items.TECHS))}", lambda: self.go("techs"),
+                "Learn or forget any tech. The hidden mystic artes are here too."),
+            Row("EX Skills", f"{sum(items.ex_open(data, who) for who in range(9))} of 9 have all", lambda: self.go("ex"),
+                "Lets everyone use all of their EX Skills, and fills the bag with EX Gems.")]
 
     def page_gear(self):
         data = self.save_data()
@@ -426,6 +432,54 @@ class Launcher:
                 lambda number=number, title=title: self.change(lambda old: items.set_title(old, who, number), f"{person} wears {title}."),
                 f"{items.about_title(who, number)}.", "gold" if number == now else "teal") for number, (title, _) in items.TITLES[who].items()]
 
+    @staticmethod
+    def levels(data):
+        every = [items.level(data, who) for who in range(9)]
+        return f"{min(every)}" if min(every) == max(every) else f"{min(every)} to {max(every)}"
+
+    @staticmethod
+    def known(data, who):
+        return sum(items.knows(data, who, place) for place in items.TECHS[who])
+
+    def page_levels(self):
+        data = self.save_data()
+
+        def change(title, people):
+            def read(now):
+                every = {items.level(now, who) for who in people}
+                return every.pop() if len(every) == 1 else 0
+            return lambda: self.open_number(Number(title, read, lambda now, value: items.set_level(now, people, value),
+                                                   (1, 10, 25, 50, 75, 100, 150, 200, items.MOST_LEVEL), items.MOST_LEVEL, "levels", 1))
+        return f"Levels in slot {self.slot}", [
+            Row("Everyone", self.levels(data), change("Everyone's level", range(9)), "Sets the same level for all nine."),
+            *(Row(person, str(items.level(data, who)), change(f"{person}'s level", [who]),
+                  f"Has {items._get(data, 'I', items._member(who) + items._HAS_EXP):,} EXP. Stats change by an average level-up, without titles.")
+              for who, person in enumerate(items.PEOPLE))]
+
+    def page_techs(self):
+        data = self.save_data()
+        return f"Techs in slot {self.slot}", [
+            Row("Everyone", act=lambda: self.change(lambda now: items.teach_all(now, range(9)), "Everyone knows all techs that take a level."),
+                hint="Teaches everyone all of their techs, except for the ones that the story gives."),
+            *(Row(person, f"{self.known(data, who)} of {len(items.TECHS[who])}", lambda who=who: self.open_techs(who), "Choose which techs this character knows.")
+              for who, person in enumerate(items.PEOPLE)),
+            Row("Mystic artes", f"{sum(items.mystic(data, who) for who in items.MYSTIC)} of {len(items.MYSTIC)} on", lambda: self.go("mystic"),
+                "Puts the hidden artes into the game's Tech menu, where you can choose a button for them.")]
+
+    def page_tech(self):
+        data, who = self.save_data(), self.who
+        person = items.PEOPLE[who]
+        rows = [Row("Learn all", act=lambda: self.change(lambda now: items.teach_all(now, [who]), f"{person} knows all techs that take a level."),
+                    hint="All except for the ones that the story gives.")]
+        for place, tech in items.TECHS[who].items():
+            on = items.knows(data, who, place)
+            kind = {"T": "Technical type. ", "S": "Strike type. "}.get(tech.kind, "")
+            when = f"Normally from level {tech.level}." if tech.level else "Normally comes with the story."
+            rows.append(Row(tech.name, "Learned" if on else "", lambda place=place, on=on, tech=tech: self.change(
+                lambda now: items.set_tech(now, who, place, not on), f"{person} {'forgot' if on else 'learned'} {tech.name}."),
+                kind + when + (" Forgetting it also takes it off its buttons." if on else ""), "gold" if on else "teal"))
+        return f"{person}'s techs", rows
+
     def page_mystic(self):
         data = self.save_data()
         rows = []
@@ -436,6 +490,20 @@ class Launcher:
                             "Turning it off also takes it off its buttons." if on else "On: it is in the Tech menu and works without the usual conditions, but costs its TP." + (" It also harms your party." if who == 1 else "")))
         return f"Mystic artes in slot {self.slot}", rows
 
+    def page_ex(self):
+        data = self.save_data()
+        most, held = items.limit(data), sum(items.count(data, gem) for gem in items.EX_GEMS)
+
+        def unlock(people, text):
+            return lambda: self.change(lambda now: items.open_ex(now, people), text)
+        return f"EX Skills in slot {self.slot}", [
+            Row("Everyone", act=unlock(range(9), "Choose the skills in the game's EX Skill menu."),
+                hint="Puts an EX Gem Max into every slot. Then all skills can be chosen in the game's EX Skill menu."),
+            *(Row(person, "All skills" if items.ex_open(data, who) else "", unlock([who], f"{person}: choose the skills in the game's EX Skill menu."),
+                  "All four slots get an EX Gem Max. The skills chosen now stay.") for who, person in enumerate(items.PEOPLE)),
+            Row("EX Gems in the bag", str(held), lambda: self.change(lambda now: items.set_count(now, items.EX_GEMS, most), f"You now have {most} of each EX Gem."),
+                f"Gives you {most} of each kind. Not needed when the slots already have an EX Gem Max.", "gold")]
+
     def page_number(self):
         number = self.number
         now = number.read(self.save_data())
@@ -443,7 +511,8 @@ class Launcher:
         def put(value):
             return lambda: self.change(lambda data: number.write(data, value), f"{number.title}: {value:,}.")
         rows = [Row(f"{value:,}", "Now" if value == now else "", put(value), f"Any number up to {number.most:,} works.", "gold") for value in number.steps]
-        return f"{number.title}: {now:,}", [*rows, Row("Type a number", act=self.type_number, hint=f"From 0 to {number.most:,}.")]
+        title = f"{number.title}: {now:,}" if now >= number.least else number.title
+        return title, [*rows, Row("Type a number", act=self.type_number, hint=f"From {number.least} to {number.most:,}.")]
 
     def page_weapons(self):
         data = self.save_data()
@@ -538,7 +607,8 @@ class Launcher:
             kinds = list(items.BAG)
             self.at = {"weapon": self.who, "power": len(weapons.KINDS[self.who]), "worn": self.who, "piece": self.place,
                        "kind": kinds.index(self.kind) if self.kind in kinds else 0, "edit": 2,
-                       "gear": 1, "items": 2, "affection": 5, "cooking": 6, "titles": 7, "title": self.who + 1, "mystic": 8}.get(left, 0)
+                       "gear": 1, "items": 2, "affection": 5, "cooking": 6, "titles": 7, "title": self.who + 1,
+                       "levels": 8, "techs": 9, "tech": self.who + 1, "mystic": 10, "ex": 10}.get(left, 0)
             if left == "number":
                 self.at = self.came_from
             self.draw()
@@ -780,6 +850,10 @@ class Launcher:
         self.who = who
         self.go("worn")
 
+    def open_techs(self, who):
+        self.who = who
+        self.go("tech")
+
     def open_titles(self, who):
         self.who = who
         self.go("title")
@@ -803,8 +877,8 @@ class Launcher:
 
     def type_number(self):
         number = self.number
-        value = simpledialog.askinteger(number.title, f"From 0 to {number.most:,}:", parent=self.root, minvalue=0, maxvalue=number.most,
-                                        initialvalue=number.read(self.save_data()))
+        value = simpledialog.askinteger(number.title, f"From {number.least} to {number.most:,}:", parent=self.root, minvalue=number.least, maxvalue=number.most,
+                                        initialvalue=max(number.least, number.read(self.save_data())))
         if value is not None:
             self.change(lambda data: number.write(data, value), f"{number.title}: {value:,}.")
 
@@ -862,7 +936,7 @@ class Launcher:
             return self.command(KEY_COMMANDS.get(event.keysym, event.keysym.lower()))
         name = KEYS.get(event.keysym) or (event.keysym.upper() if re.fullmatch(r"[A-Za-z0-9]|F\d+", event.keysym) else None)
         if event.keysym == "space":
-            self.message = "Space is fast forward."
+            self.message = "F5 quick saves, F9 goes back there, Space is fast forward."
         if event.keysym in ("Escape", "space"):
             self.back()
         elif name:

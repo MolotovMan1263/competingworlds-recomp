@@ -50,7 +50,10 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         fun openAffection() = Unit
         fun openCooking() = Unit
         fun openTitles() = Unit
+        fun openLevels() = Unit
+        fun openTechs() = Unit
         fun openMystic() = Unit
+        fun openEx() = Unit
         fun openWeapon(who: Int) = Unit
         fun setAwake(on: Boolean) = Unit
         fun screenChanged(open: HomeSection?) = Unit
@@ -316,18 +319,22 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
             return
         }
         val us = java.util.Locale.US
-        val body = window().apply { setPadding(px(18), px(8), px(18), px(8)) }
-        row(body, "weapons", "Weapons") { show(HomeSection.WEAPONS) }
-        row(body, "gear", "Gear") { actions.openGear() }
-        row(body, "items", "Items") { actions.openItems() }
-        row(body, "gald", "Gald", end = "%,d".format(us, now.gald), endWidth = 165) { actions.openGald() }
-        row(body, "grade", "Grade", end = "%,.2f".format(us, now.grade / 100.0), endWidth = 165) { actions.openGrade() }
-        row(body, "affection", "Affection") { actions.openAffection() }
-        row(body, "cooking", "Cooking", end = "${now.cooks} of 9 are masters", endWidth = 165) { actions.openCooking() }
-        row(body, "titles", "Titles", end = "${now.titles} of ${SaveItems.titles.sumOf { it.size }}", endWidth = 165) { actions.openTitles() }
-        row(body, "mystic", "Mystic artes", end = "${now.mystic} of ${SaveItems.mysticArtes.size} on", endWidth = 165) { actions.openMystic() }
-        // Nine rows only fit when they share the height.
-        for (i in 0 until body.childCount) body.getChildAt(i).layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
+        val body = LinearLayout(context).apply { clipChildren = false }
+        val columns = List(2) { window().apply { setPadding(px(18), px(10), px(18), px(10)) } }
+        row(columns[0], "weapons", "Weapons") { show(HomeSection.WEAPONS) }
+        row(columns[0], "gear", "Gear") { actions.openGear() }
+        row(columns[0], "items", "Items") { actions.openItems() }
+        row(columns[0], "gald", "Gald", end = "%,d".format(us, now.gald), endWidth = 165) { actions.openGald() }
+        row(columns[0], "grade", "Grade", end = "%,.2f".format(us, now.grade / 100.0), endWidth = 165) { actions.openGrade() }
+        row(columns[0], "affection", "Affection") { actions.openAffection() }
+        row(columns[1], "cooking", "Cooking", end = "${now.cooks} of 9 are masters", endWidth = 165) { actions.openCooking() }
+        row(columns[1], "titles", "Titles", end = "${now.titles} of ${SaveItems.titles.sumOf { it.size }}", endWidth = 165) { actions.openTitles() }
+        val levels = if (now.levels.first == now.levels.last) "${now.levels.first}" else "${now.levels.first} to ${now.levels.last}"
+        row(columns[1], "levels", "Levels", end = levels, endWidth = 165) { actions.openLevels() }
+        row(columns[1], "techs", "Techs", end = "${now.techs} of ${SaveItems.techs.sumOf { it.size }}", endWidth = 165) { actions.openTechs() }
+        row(columns[1], "ex", "EX Skills", end = "${now.ex} of 9 have all", endWidth = 165) { actions.openEx() }
+        body.addView(columns[0], LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        body.addView(columns[1], LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = px(6) })
         screen.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = px(6) })
         info("The save from before your changes is kept. You can go back to it under Advanced.")
     }

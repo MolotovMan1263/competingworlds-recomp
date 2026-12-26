@@ -37,9 +37,12 @@ data class WeaponState(val slot: Int, val items: List<Int>, val power: List<Int>
 
 /**
  * What the Edit screen shows of the save in [slot]. [grade] is in hundredths, [cooks] is how many mastered every
- * recipe, and [mystic] is how many mystic artes are on. [titles] are unlocked.
+ * recipe, and [mystic] is how many mystic artes are on. [titles] are unlocked, and [ex] have all of their EX Skills.
  */
-data class EditState(val slot: Int, val gald: Int, val grade: Int, val cooks: Int, val mystic: Int = 0, val titles: Int = 0)
+data class EditState(
+    val slot: Int, val gald: Int, val grade: Int, val cooks: Int, val techs: Int = 0, val titles: Int = 0, val ex: Int = 0,
+    val levels: IntRange = 1..1
+)
 
 /** Everything the home screen shows. Holds no native objects, so it can be rendered in tests. */
 data class HomeState(

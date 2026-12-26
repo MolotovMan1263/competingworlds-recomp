@@ -82,7 +82,7 @@ class HomeActivityTest {
     fun prepare() {
         Pad.connected = false
         user.deleteRecursively()
-        before = SaveWeapons.sign(HomeScreenTest().saveFile(1))
+        before = HomeScreenTest().weaponSave()
         file.parentFile!!.mkdirs()
         file.writeBytes(before)
         fun set(name: String, value: Any) = DirectoryInitialization::class.java.getDeclaredField(name).run {
@@ -272,9 +272,56 @@ class HomeActivityTest {
     }
 
     @Test
+    fun levels() {
+        edit()
+        open("levels")
+        assertEquals(10, lines.size)
+        pick("Genis")
+        pick("50")
+        assertEquals("Genis: 50", lines[3])
+        assertArrayEquals(SaveItems.setLevel(before, listOf(2), 50), file.readBytes())
+        pick("Everyone")
+        pick("Type a number")
+        type("999")
+        assertTrue(lines.drop(1).all { it.endsWith(": 250") })
+        assertArrayEquals(SaveItems.setLevel(SaveItems.setLevel(before, listOf(2), 50), 0..8, 250), file.readBytes())
+        pick("Everyone")
+        pick("Type a number")
+        type("0")
+        assertTrue(lines.drop(1).all { it.endsWith(": 1") })
+        back()
+        assertNull(dialog)
+        tagged("levels")
+    }
+
+    @Test
+    fun techs() {
+        edit()
+        open("techs")
+        assertEquals(11, lines.size)
+        pick("Sheena")
+        assertEquals(SaveItems.techs[4].size + 1, lines.size)
+        val summon = SaveItems.techs[4].first { it.name == "Summon: Birth" }
+        pick(summon.name)
+        assertEquals("Summon: Birth: learned (story)", lines.first { it.startsWith(summon.name) })
+        assertArrayEquals(SaveItems.setTech(before, summon, true), file.readBytes())
+        pick(summon.name)
+        assertArrayEquals(before, file.readBytes())
+        pick("Learn all")
+        assertArrayEquals(SaveItems.teachAll(before, listOf(4)), file.readBytes())
+        back()
+        pick("Everyone")
+        assertArrayEquals(SaveItems.teachAll(before, 0..8), file.readBytes())
+        back()
+        assertNull(dialog)
+        tagged("techs")
+    }
+
+    @Test
     fun mystic() {
         edit()
-        open("mystic")
+        open("techs")
+        pick("Mystic")
         assertEquals(SaveItems.mysticArtes.size, lines.size)
         pick("Genis")
         assertEquals("Genis: Indignation Judgment, on", lines[2])
@@ -284,8 +331,28 @@ class HomeActivityTest {
         assertEquals("Genis: Indignation Judgment, off", lines[2])
         assertArrayEquals(before, file.readBytes())
         back()
+        assertEquals("Mystic artes: 0 of 4 on", lines.last())
+        back()
         assertNull(dialog)
-        tagged("mystic")
+        tagged("techs")
+    }
+
+    @Test
+    fun exSkills() {
+        edit()
+        open("ex")
+        assertEquals(11, lines.size)
+        pick("Genis")
+        assertEquals("Genis: all skills", lines[3])
+        assertArrayEquals(SaveItems.openEx(before, listOf(2)), file.readBytes())
+        pick("Unlock all")
+        assertTrue(lines.subList(1, 10).all { it.endsWith(": all skills") })
+        pick("Fill the bag")
+        assertEquals("Fill the bag with EX Gems: has 100", lines[10])
+        assertArrayEquals(SaveItems.setCount(SaveItems.openEx(before, 0..8), SaveItems.exGems, 20), file.readBytes())
+        back()
+        assertNull(dialog)
+        tagged("ex")
     }
 
     @Test

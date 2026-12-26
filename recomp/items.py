@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The rest of a save: gear, the bag, money, Grade, affection, cooking, titles and mystic artes. weapons.py has the weapons.
+"""The rest of a save: gear, the bag, money, Grade, affection, cooking, titles, mystic artes and EX Skills. weapons.py has the weapons.
 Works on the bytes of a .gci file and never touches the disk. The app's SaveItems.kt does the same.
 """
 import re
@@ -147,6 +147,80 @@ Battle God 3 0 2 0 1|War God 10 0 0 0 10 0 5|Tetra Slash 2 0 2
 """
 
 
+# Each character's techs in the game's order: the number, the name and the level that it takes, or 0 when the story gives it.
+# T and S are the two types that a tech can grow into, and * is learned at that level by itself. - is never used, or a mystic arte.
+_TECHS = """
+1 Demon Fang 1*|2 Double Demon Fang 16T|4 Fierce Demon Fang 16S|3 Demonic Chaos 50T|5 Demonic Circle 50S|6 Tiger Blade 9*|7 Tiger Rage 27T|
+8 Heavy Tiger Blade 27S|9 Twin Tiger Blade 54S|10 Sonic Thrust 4*|11 Hurricane Thrust 18T|12 Super Sonic Thrust 18S|13 Sword Rain 7*|
+14 Sword Rain: Alpha 21T|16 Sonic Sword Rain 21S|15 Sword Rain: Beta 58T|17 Tempest 11*|18 Omega Tempest 24T|19 Psi Tempest 24S|20 Beast 14*|
+21 Raging Beast 30T|22 Hunting Beast 30S|29 Rising Falcon 40*|-|-|-|24 Demonic Thrust 32|23 Demonic Tiger Blade 35|26 Tempest Thrust 38|
+27 Tempest Beast 41|25 Raining Tiger Blade 44|28 Beast Sword Rain 47|34 Guardian 0
+#
+35 Ray Thrust 1*|36 Dual Ray Thrust 15T|37 Triple Ray Thrust 36T|38 Ray Satellite 15S|39 Triple Ray Satellite 36S|40 Pow Hammer 8*|
+41 Pow Pow Hammer 18T|42 Hammer Rain 44T|43 Para Ball 18S|44 Torrential Para Ball 44S|45 Ring Whirlwind 12*|46 Ring Cyclone 40T|-|
+48 Whirlwind Rush 40S|-|223 Item Thief 10*|224 Item Rover 28*|50 Grand Chariot 32|-|52 Stardust Cross 50|-|-|-|202 Damage Guard 0|56 Angel Feathers 0|
+57 Holy Song 0|59 Sacrifice 0|58 Judgment 0
+#
+62 Aqua Edge 7*|63 Spread 17T|65 Aqua Laser 17S|64 Tidal Wave 38T|66 Fire Ball 1*|67 Eruption 23T|69 Flame Lance 23S|68 Explosion 56T|
+70 Wind Blade 5*|71 Air Thrust 20T|73 Air Blade 20S|72 Cyclone 50T|74 Stone Blast 3*|75 Stalagmite 14T|77 Grave 14S|76 Ground Dasher 46T|
+78 Lightning 9*|81 Thunder Blade 26T|79 Spark Wave 26S|80 Indignation 60T|82 Icicle 11*|83 Ice Tornado 29T|84 Freeze Lancer 29S|85 Raging Mist 35T|
+90 Gravity Well 42T|88 Spiral Flare 35S|89 Thunder Arrow 40S|86 Dreaded Wave 32*|91 Atlas 48S|92 Absolute 44S|93 Earth Bite 53S|94 Prism Sword 58S|
+95 Meteor Storm 0|-|-|203 Force Field 0
+#
+98 First Aid 1*|100 Heal 26S|119 Cure 42S|99 Nurse 26T|120 Healing Circle 42T|122 Revitalize 50T|121 Resurrection 0|123 Revive 50S|101 Recover 12*|
+102 Purify 32T|103 Restore 32S|104 Dispel 16*|105 Nullify 38T|106 Anti-Magic 38S|107 Sharpness 14*|108 Acuteness 35T|109 Keenness 35S|110 Barrier 10*|
+111 Field Barrier 29T|112 Permaguard 29S|116 Charge 8*|113 Photon 18*|114 Ray 46T|115 Holy Lance 46S|-|-|203 Force Field 0
+#
+125 Pyre Seal 1*|126 Power Seal 1*|127 Power Seal Pinion 37T|128 Power Seal Absolute 37S|129 Serpent Seal 34*|130 Serpent Seal Pinion 52T|
+131 S. Seal Absolute 52S|132 Mirage Seal 26*|133 Mirage Seal Pinion 44T|134 M. Seal Absolute 44S|135 Life Seal 22*|136 Spirit Seal 30*|
+140 Force Seal 40*|141 Demon Seal 60*|142 Purgatory Seal 48*|143 Cyclone Seal 56*|204 Guardian Seal 0|137 S. Seal: Fire 0|229 S. Seal: Water 0|
+230 S. Seal: Wind 0|231 S. Seal: Light 0|138 T. Seal: Earth 0|232 T. Seal: Ice 0|233 T. Seal: Lightning 0|234 T. Seal: Darkness 0|
+139 Summon: Corrine 0|235 Summon: Fire 0|236 Summon: Water 0|237 Summon: Wind 0|238 Summon: Light 0|239 Summon: Earth 0|240 Summon: Ice 0|
+241 Summon: Lightning 0|242 Summon: Darkness 0|243 Summon: Origin 0|244 Summon: Birth 0|245 Summon: Heart 0
+#
+207 Demon Fang 1*|208 Double Demon Fang 15T|209 Fierce Demon Fang 15S|210 Sonic Thrust 5*|211 Hurricane Thrust 28T|212 Super Sonic Thrust 28S|
+145 Light Spear 23*|146 Victory Light Spear 43T|147 Light Spear Cannon 43S|148 Hell Pyre 40|149 Lightning Blade 37|151 S. Lightning Blade 52|
+150 Demon Spear 49|-|-|34 Guardian 0|213 Fire Ball 1*|214 Eruption 31*|215 Wind Blade 8*|216 Air Thrust 18*|217 Stone Blast 10*|218 Grave 34*|
+219 Lightning 12*|220 Thunder Blade 21*|221 First Aid 1*|117 Healing Stream 46|118 Healing Wind 26|-|58 Judgment 0
+#
+154 Destruction 1*|155 Deadly Destruction 39T|156 Infinite Destruction 56T|157 Fiery Destruction 39S|-|159 Punishment 25*|160 Dual Punishment 36T|
+161 Rising Punishment 44T|162 Finality Punishment 36S|163 Infliction 1*|164 Dual Infliction 33T|173 Endless Infliction 40T|
+165 Resolute Infliction 33S|-|167 Devastation 28*|168 Finite Devastation 42T|169 Mass Devastation 42S|175 Eternal Devastation 54S|
+170 Fiery Infliction 48|171 Eternal Damnation 51|172 Beast 1*|-|205 Earthly Protection 0
+#
+192 Healer 39*|193 Chi Healer 52T|194 Grand Healer 52S|176 Crescent Moon 1*|177 Spin Kick 1*|178 Triple Kick 38*|179 Wolverine 60*|-|-|
+182 Swallow Kick 31*|183 Swallow Dance 40T|184 Dragon Dance 40S|185 Eagle Dive 1*|186 Eagle Rage 43T|187 Eagle Fall 43S|188 Rising Dragon 34*|
+189 Dragon Fury 46T|190 Dragon Rage 46S|191 Heaven's Charge 49*|195 Triple Rage Kick 55|-|197 Crescent Dark Moon 57*|-|-|-|201 Mirage 1*|206 Bastion 0
+#
+207 Demon Fang 1*|208 Double Demon Fang 15T|209 Fierce Demon Fang 15S|210 Sonic Thrust 5*|211 Hurricane Thrust 28T|212 Super Sonic Thrust 28S|
+145 Light Spear 23*|146 Victory Light Spear 43T|147 Light Spear Cannon 43S|148 Hell Pyre 40|149 Lightning Blade 37|151 S. Lightning Blade 52|
+150 Demon Spear 49|-|-|34 Guardian 0|213 Fire Ball 1*|214 Eruption 31*|215 Wind Blade 8*|216 Air Thrust 18*|217 Stone Blast 10*|218 Grave 34*|
+219 Lightning 12*|220 Thunder Blade 21*|221 First Aid 1*|117 Healing Stream 46|118 Healing Wind 26|-|252 Judgment 0
+"""
+# The EXP that each level takes, from level 1.
+_EXP = [int(number) for number in """
+0 107 291 540 858 1249 1727 2297 2971 3754 4660 5693 6867 8187 9665 11306 13114 15093 17247 19580 22097 24800 27694 30783 34071 37562 41251 45130
+49194 53437 57853 62446 67221 72180 77328 82669 88207 93946 99891 106044 112410 118993 125797 132826 140084 147576 155304 163273 171487 179950 188666
+197640 206874 216373 226141 236182 246500 257100 267984 279157 290623 302386 314450 326820 339498 352489 365797 379426 393380 407663 422280 437233
+452527 468166 484154 500495 517194 534253 551677 569470 587636 606179 625104 644413 664111 684202 704690 725579 746874 768577 790693 813226 836180
+859559 883367 907609 932287 957406 982970 1008983 1035449 1062222 1089303 1116696 1144404 1172430 1200777 1229449 1258447 1287775 1317436 1347433
+1377769 1408448 1439471 1470842 1502564 1534640 1567073 1599866 1633023 1666545 1700436 1734699 1769337 1804353 1839751 1875532 1911700 1948258
+1985209 2022556 2060303 2098451 2137004 2175965 2215337 2255123 2295327 2335950 2376996 2418468 2460369 2502702 2545470 2588677 2632324 2676415
+2720953 2765941 2811382 2857280 2903636 2950454 2997737 3045488 3093710 3142407 3191580 3241233 3291369 3341991 3393102 3444706 3496804 3549400
+3602497 3656098 3710206 3764824 3819956 3875603 3931769 3988457 4045670 4103411 4161684 4220490 4279833 4339716 4400142 4461114 4522636 4584709
+4647337 4710523 4774270 4838581 4903460 4968908 5034929 5101526 5168702 5236460 5304803 5373735 5443257 5513373 5584086 5655399 5727315 5799635
+5872359 5945490 6019030 6092981 6167345 6242125 6317321 6392936 6468972 6545431 6622315 6699627 6777367 6855538 6934142 7013181 7092657 7172572
+7252929 7333728 7414972 7496663 7578803 7661394 7744439 7827938 7911894 7996309 8081185 8166524 8252329 8338600 8425340 8512551 8600235 8688394
+8777031 8866146 8955742 9045821 9136385 9227436 9318976 9411008 9503532 9596551 9690067 9999999
+""".split()]
+
+
+class Tech:
+    def __init__(self, row):
+        self.arte, self.name, self.level, self.kind = re.fullmatch(r"(\d+) (.+) (\d+)([*TS]?)", row).groups()
+        self.arte, self.level = int(self.arte), int(self.level)
+
+
 class Gear:
     def __init__(self, row):
         number, mask, self.name, numbers = re.fullmatch(r"(\d+) ([0-9a-f]+) (.+?)((?: -?\d+)*)", row).groups()
@@ -174,19 +248,35 @@ _SHARES = ((0x2A, (0x3A, 0x3C, 0x3E), 1000), (0x2C, (0x40,), 1000), (0x26, (0x36
            (0x2E, (0x42,), 1000), (0x30, (0x44,), 1000), (0x32, (0x46,), 1000), (0x34, (0x48,), 1000))
 # Strong, Tough, Sharp-eyed, Dodge, Vitality, Spirit, Lucky and Magical: which of the above, and the percentage.
 _EX_SKILLS = {1: (0, 5), 2: (1, 5), 4: (5, 10), 5: (6, 5), 7: (2, 5), 10: (3, 5), 19: (4, 10), 23: (7, 5)}
+EX_GEMS = 40, 41, 42, 43, 496
 # Characters with a mystic arte: its name, its number, and its place in the game's list of this character's artes.
 MYSTIC = {0: ("Falcon's Crest", 228, 34), 1: ("-????-", 251, 30), 2: ("Indignation Judgment", 248, 36), 3: ("Sacred Light", 222, 25)}
 # For each character: the number of a title, and then its name and numbers.
 TITLES = [{i: (row[1], [int(n) for n in row[2].split()]) for i, text in enumerate(_rows(one), 1) if (row := re.fullmatch(r"(.+?)((?: \d+)*)", text))}
           for one in _TITLES.split("#")]
+# For each character: the place of a tech in the game's list, and the tech.
+TECHS = [{place: Tech(row) for place, row in enumerate(_rows(one)) if row != "-"} for one in _TECHS.split("#")]
+# For max HP, max TP, strength, defense, intelligence, evasion and accuracy: what a level-up always adds, and the most that luck adds to it.
+_OWN_STATS = 0x26, 0x28, 0x2A, 0x2C, 0x34, 0x32, 0x30
+_GROWTH = [(58, 7, 4, 2, 38, 12, 20, 4, 12, 8, 7, 6, 7, 6), (50, 7, 6, 2, 28, 10, 18, 4, 20, 6, 6, 6, 5, 7),
+           (38, 10, 5, 2, 18, 10, 16, 5, 35, 7, 5, 6, 5, 5), (40, 8, 6, 2, 22, 10, 16, 5, 36, 6, 4, 6, 4, 6),
+           (45, 10, 6, 2, 30, 13, 18, 6, 24, 8, 6, 7, 6, 8), (52, 6, 5, 1, 36, 11, 19, 5, 30, 6, 6, 6, 6, 6),
+           (60, 8, 5, 1, 44, 10, 20, 6, 28, 4, 5, 6, 5, 6), (52, 8, 5, 1, 36, 13, 19, 4, 30, 4, 8, 6, 8, 6),
+           (52, 6, 5, 1, 36, 11, 19, 5, 30, 6, 6, 6, 6, 6)]
+# About what everyone has at level 1.
+_START = [(205, 26, 444, 160, 400, 644, 760), (172, 32, 340, 100, 500, 680, 650), (140, 52, 280, 81, 603, 502, 498), (156, 47, 313, 96, 656, 406, 507),
+         (176, 42, 340, 100, 500, 700, 700), (190, 42, 400, 120, 500, 500, 680), (240, 22, 480, 200, 400, 550, 600),
+         (220, 30, 420, 100, 300, 680, 800), (312, 53, 499, 181, 501, 603, 680)]
 COSTUMES = [{5: 1, 6: 2, 7: 4}] * 8 + [{5: 1}]  # titles that change the costume, and to which one
 _TITLE_STATS = "max HP", "max TP", "strength", "defense", "intelligence", "evasion", "accuracy"
 PERCENT_TEXT = {_ATTACK: "attack", _DEFENSE: "defense", _HP: "max HP", _TP: "max TP"}
 
-MOST_GALD, MOST_GRADE, MOST_AFFECTION, MASTERED, RECIPES = 99_999_999, 999_999, 9999, 8, 24
+MOST_GALD, MOST_GRADE, MOST_AFFECTION, MOST_LEVEL, MASTERED, RECIPES = 99_999_999, 999_999, 9999, 250, 8, 24
 _SAVE, _GRADE, _AFFECTION, _COOKING, _BALANCE = weapons._SAVE, 7976, 0x5A, 0xF4, 0x24
 _LEARNED, _BUTTONS = 0x68, range(0xD8, 0xE4, 2)
-_TITLE, _COSTUME, _OWNED = 0x0E, 0x11, 0x20
+_MASKS = range(_LEARNED, _LEARNED + 24, 8)  # techs that are learned, seen in the menu, and allowed for the computer
+_TITLE, _LEVEL, _COSTUME, _HAS_EXP, _OWNED = 0x0E, 0x10, 0x11, 0x18, 0x20
+_EX_SLOTS, _ANY_SKILL, _COMBINED = 0xEA, 5, 0x110  # the gems in the four slots, an EX Gem Max there, and which combinations are known
 _FLAGS, _VARIABLES = 3229, 8128  # of the story: one bit each, and four bytes each
 _SHOWN = 0x40 + 0x2040  # what the Load screen shows: +0x14 Gald, +0x98 a line for each character
 
@@ -336,16 +426,90 @@ def mystic(data, who):
 def set_mystic(data, who, on):
     """The game has these artes in its lists, but never turns them on itself. Off does what its Forget does."""
     arte, place = MYSTIC[who][1:]
+    return _changed(data, lambda new: _teach(new, who, [place]) if on else _forget(new, who, place, arte))
+
+
+def _teach(new, who, places):
+    for mask in _MASKS:
+        at = _member(who) + mask
+        struct.pack_into(">Q", new, at, _get(new, "Q", at) | sum(1 << place for place in places))
+
+
+def _forget(new, who, place, arte):
+    for mask in _MASKS:
+        at = _member(who) + mask
+        struct.pack_into(">Q", new, at, _get(new, "Q", at) & ~(1 << place))
+    # Others can have it on a shortcut.
+    for button in [_member(other) + button for other in range(len(PEOPLE)) for button in _BUTTONS]:
+        if _get(new, "H", button) == arte:
+            struct.pack_into(">H", new, button, 0)
+
+
+def knows(data, who, place):
+    return bool(_get(data, "Q", _member(who) + _LEARNED) >> place & 1)
+
+
+def set_tech(data, who, place, on):
+    tech = TECHS[who][place]
+    return _changed(data, lambda new: _teach(new, who, [place]) if on else _forget(new, who, place, tech.arte))
+
+
+def teach_all(data, people):
+    """All techs that take a level. The ones from the story, such as summons, have to be chosen one by one."""
+    def change(new):
+        for who in people:
+            _teach(new, who, [place for place, tech in TECHS[who].items() if tech.level])
+    return _changed(data, change)
+
+
+def level(data, who):
+    return data[_member(who) + _LEVEL]
+
+
+def _typical(who, which, now):
+    """What this character has of a stat at a level, with average luck and no titles."""
+    always, luck = _GROWTH[who][which * 2:which * 2 + 2]
+    value = _START[who][which] + (now - 1) * always + (now - 1) * luck // 2
+    return min(value, (9999, 999)[which]) if which < 2 else value
+
+
+def set_level(data, people, value):
+    """Raises or lowers the stats by what the levels are worth, and teaches what comes with them. Techs aren't forgotten."""
+    value = max(1, min(value, MOST_LEVEL))
 
     def change(new):
-        at = _member(who)
-        for mask in range(_LEARNED, _LEARNED + 24, 8):  # learned, seen in the menu, and allowed for the computer
-            bits = _get(new, "Q", at + mask)
-            struct.pack_into(">Q", new, at + mask, bits | 1 << place if on else bits & ~(1 << place))
-        # Others can have it on a shortcut.
-        for button in [_member(other) + button for other in range(len(PEOPLE)) for button in _BUTTONS if not on]:
-            if _get(new, "H", button) == arte:
-                struct.pack_into(">H", new, button, 0)
+        for who in people:
+            at, old = _member(who), level(new, who)
+            if old == value or old not in range(1, MOST_LEVEL + 1):
+                continue
+            for which, place in enumerate(_OWN_STATS):
+                stat = _get(new, "h", at + place) - _typical(who, which, old) + _typical(who, which, value)
+                struct.pack_into(">h", new, at + place, max(1, min(stat, (9999, 999)[which] if which < 2 else 32767)))
+            shown = _SHOWN + 0x98 + who * 0x1C
+            if new[shown:shown + 13] == new[at:at + 13]:
+                new[shown + 13] = value
+            new[at + _LEVEL] = value
+            struct.pack_into(">I", new, at + _HAS_EXP, _EXP[value - 1])
+            seen = _get(new, "Q", at + _MASKS[1])
+            _teach(new, who, [place for place, tech in TECHS[who].items() if tech.kind == "*" and tech.level <= value and not seen >> place & 1])
+            struct.pack_into(">hh", new, at + 0x12, 9999, 999)  # refresh lowers them to the most there can be
+            refresh(new, who)
+    return _changed(data, change)
+
+
+def ex_open(data, who):
+    """Whether this character can choose from all of their EX Skills in all four slots, and knows every combination."""
+    at = _member(who)
+    return data[at + _EX_SLOTS:at + _EX_SLOTS + 4] == bytes([_ANY_SKILL] * 4) and _get(data, "I", at + _COMBINED) & 0xFFFFFF == 0xFFFFFF
+
+
+def open_ex(data, people):
+    """Puts an EX Gem Max into every slot. The skills that are chosen now stay. Combinations still need the right skills."""
+    def change(new):
+        for who in people:
+            at = _member(who)
+            new[at + _EX_SLOTS:at + _EX_SLOTS + 4] = bytes([_ANY_SKILL] * 4)
+            struct.pack_into(">I", new, at + _COMBINED, _get(new, "I", at + _COMBINED) | 0xFFFFFF)
     return _changed(data, change)
 
 
