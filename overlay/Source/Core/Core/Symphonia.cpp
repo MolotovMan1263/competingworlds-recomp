@@ -104,6 +104,16 @@ constexpr u32 PLACE = 0x802CB510;   // +0x1C world, +0x20 where to go next
 constexpr u32 WORLD_POINTER = 0x80C893A8;
 constexpr s32 WORLD_WIDTH = 76800, WORLD_HEIGHT = 57600, WORLD_OFFSET = 3200;
 constexpr u32 MAX_FIGHTERS = 12;
+// The boxes shown after a battle: x, y, width and height as 16 bits each. They wait to the right of
+// the picture and then come in by 32 a frame. The wide places are no whole number of steps away, so
+// that a box on its way in never looks like one that waits.
+constexpr u32 BATTLE_POINTER = 0x812C0260;
+constexpr u32 ITEM_BOX = 412 + 156;
+constexpr u32 ITEM_BOX_X = 656, ITEM_BOX_WIDE_X = 872;
+constexpr u32 OTHER_BOXES = 412 + 196;  // two of them, for cooking and EX Skills
+constexpr u32 OTHER_BOX_X = 736, OTHER_BOX_WIDE_X = 880;
+constexpr u32 BOX_STEP = 412 + 195;
+constexpr u8 BOX_STEP_WAIT = 0, BOX_STEP_CHANGE = 3;
 
 std::mutex s_status_mutex;
 Status s_status{};
@@ -266,6 +276,30 @@ void FixMysticArtes(const Core::CPUThreadGuard& guard, u32 save)
   }
 }
 
+// The boxes wait just outside the original picture, where widescreen shows them. Let them wait
+// further out. The game still stops them in the same place.
+void MoveWaitingBoxes(const Core::CPUThreadGuard& guard)
+{
+  const u32 battle = MMU::HostRead<u32>(guard, BATTLE_POINTER);
+  if (battle < 0x81200000 || battle >= 0x81700000)
+    return;
+  const u8 step = MMU::HostRead<u8>(guard, battle + BOX_STEP);
+  const u32 width = MMU::HostRead<u16>(guard, battle + ITEM_BOX + 4);
+  if (step == BOX_STEP_WAIT && MMU::HostRead<u16>(guard, battle + ITEM_BOX) == ITEM_BOX_X &&
+      (width == 260 || width == 520))
+  {
+    MMU::HostWrite<u16>(guard, ITEM_BOX_WIDE_X, battle + ITEM_BOX);
+  }
+  for (u32 box = battle + OTHER_BOXES; box < battle + OTHER_BOXES + 16; box += 8)
+  {
+    if (step != BOX_STEP_CHANGE && MMU::HostRead<u16>(guard, box) == OTHER_BOX_X &&
+        MMU::HostRead<u32>(guard, box + 4) == ((520 << 16) | 36))
+    {
+      MMU::HostWrite<u16>(guard, OTHER_BOX_WIDE_X, box);
+    }
+  }
+}
+
 void ApplyCheats(const Core::CPUThreadGuard& guard, bool battle_loaded)
 {
   static u32 s_last = 0;
@@ -387,7 +421,11 @@ void ApplyFrame(const Core::CPUThreadGuard& guard)
   // The modules share their memory with other things, so check that each one is loaded.
   const bool battle_loaded = MMU::HostRead<u32>(guard, 0x81201A44) == 0xC02436C0;
   if (battle_loaded)
+  {
     Apply(guard, BATTLE_VALUES, wide);
+    if (wide)
+      MoveWaitingBoxes(guard);
+  }
   const bool world_loaded = MMU::HostRead<u32>(guard, 0x80C2B274) == 0x4B4D23B1;
   if (world_loaded)
     Apply(guard, FIELD_VALUES, wide);

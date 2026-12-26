@@ -38,8 +38,8 @@ installed. It needs 64-bit Windows 10 or 11, a graphics card with Vulkan and 2 G
 unknown publisher, because the program isn't signed. Settings and saves are in `%LOCALAPPDATA%\CompetingWorlds`.
 
 **Android:** install the APK and choose the folder with your two discs (ISO or RVZ, USA
-version). The app builds the game from them once, on the device. That took about 15 minutes on an Odin 2 Portal with 0.5.1,
-and should take much less since 0.6.0. Keep the app open and the device on its charger. It needs a 64-bit ARM device with
+version). The app builds the game from them once, on the device. That took 7 and a half minutes on an
+AYN Thor. Keep the app open and the device on its charger. It needs a 64-bit ARM device with
 Android 10 or newer.
 
 ## What you need to build it yourself
@@ -164,8 +164,8 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
   builds in the background. The change for slow storage was measured on a PC with a slowed-down disc: entering a place went from
   nine short stops to none caused by the disc. On the Odin it was only judged by eye.
 - **Building on the device:** the app's steps, with the same compiler version, build the whole game on a PC (9 minutes).
-  With 0.5.1 it took about 15 minutes on an Odin 2 Portal and under 20 on an AYN Thor. Since 0.6.0, compiling takes less
-  than half as long on a PC. That hasn't been timed on a handheld yet: the app writes the time into `build-time.txt` in its folder.
+  With 0.5.1 it took about 15 minutes on an Odin 2 Portal and under 20 on an AYN Thor. With 0.6.0 it took
+  7 and a half minutes on the Thor. The app writes the time into `build-time.txt` in its folder.
 - **Not tested:** other regions (they won't work), Linux and macOS (the build script is for Windows).
 
 ## How it works
