@@ -13,7 +13,7 @@ Settings, saves and the finished game code are in %LOCALAPPDATA%\CompetingWorlds
 this folder with a newer version. The code there is made from your disc: keep it to yourself.
 Leave the disc 2 ISO where it is, the game reads it from there.
 
-It needs 64-bit Windows 10 or 11 and a graphics card with Vulkan.
+It needs 64-bit Windows 10 or 11 and a graphics card with Vulkan or OpenGL.
 
 This is free software under the GPL, version 3 or later. The licences are in the licences folder. The source
 code is at https://github.com/MolotovMan1263/competingworlds-recomp, at the tag of this version.

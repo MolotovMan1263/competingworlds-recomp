@@ -221,6 +221,8 @@ class Launcher:
         return "Display", [
             Row("Resolution", dict(settings.RESOLUTIONS).get(s.resolution, s.resolution), resolution,
                 "How finely the game is drawn. Lower it if the game runs slowly."),
+            Row("Graphics", "OpenGL" if s.opengl else "Vulkan", lambda: s.set_video("backend", "Vulkan" if s.opengl else "OpenGL"),
+                "Try OpenGL if the game doesn't start or shows errors with Vulkan."),
             Row("Full screen", "On" if s.fullscreen else "Off", lambda: s.set_video("fullscreen", "false" if s.fullscreen else "true"),
                 "Starts the game in full screen. F11 or Alt+Enter changes it while you play."),
             switch("Widescreen", "SymphoniaWidescreen", True, "Shows more of the world on a 16:9 screen."),
@@ -723,7 +725,11 @@ class Launcher:
             self.game = None
             self.pad.start(self.runtime)
             self.settings.load()  # the game writes its settings when it closes
-            self.message = f"The game ended with a problem. Details: {self.work / 'launcher-play.log'}" if code else ""
+            if any("native=0 " in line for line in game.tail):  # closed before it ran anything, which isn't an error to the runtime
+                other = "Vulkan" if self.settings.opengl else "OpenGL"
+                self.message = f"The game couldn't start. Under Display, set Graphics to {other} and try again."
+            else:
+                self.message = f"The game ended with a problem. Details: {self.work / 'launcher-play.log'}" if code else ""
         self.later.append(finish)
 
     def open_saves(self):

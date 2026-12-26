@@ -112,6 +112,11 @@ class Settings:
         return self.video.get("Video", "resolution", "1920x1080")
 
     @property
+    def opengl(self):
+        """Whether the game is drawn with OpenGL instead of Vulkan, which is the runtime's default."""
+        return self.video.get("Video", "backend").lower() in ("opengl", "ogl")
+
+    @property
     def fullscreen(self):
         return self.video.get("Video", "fullscreen", "false") == "true"
 

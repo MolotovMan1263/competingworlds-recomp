@@ -34,7 +34,7 @@ Both downloads are under [Releases](../../releases). Neither contains anything f
 
 **Windows:** unpack the zip and start `CompetingWorlds.exe`. Choose both discs (`.iso`, USA version) under **Discs**, select
 **Build the game**, then press **Play**. The build is done once and took 4 minutes on a fast PC. Nothing else has to be
-installed. It needs 64-bit Windows 10 or 11, a graphics card with Vulkan and 2 GB of free space. Windows may warn about an
+installed. It needs 64-bit Windows 10 or 11, a graphics card with Vulkan or OpenGL and 2 GB of free space. Windows may warn about an
 unknown publisher, because the program isn't signed. Settings and saves are in `%LOCALAPPDATA%\CompetingWorlds`.
 
 **Android:** install the APK and choose the folder with your two discs (ISO or RVZ, USA

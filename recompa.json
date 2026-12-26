@@ -18,7 +18,7 @@
       "accepted": [],
       "manual": true,
       "delivery": { "mode": "in_app_picker" },
-      "instructions_md": "You need dumps of **both of your own discs**: GameCube, USA version (`GQSEAF`, revision 0), as ISO or RVZ.\n\n1. Put both files directly in one folder on the device.\n2. Open the app and choose that folder.\n3. Wait while the app builds the game. This happens once, takes about 15 to 20 minutes on a Snapdragon 8 Gen 2 and needs about 700 MB of free space. Keep the app open and the device on its charger.\n4. Press **Play**."
+      "instructions_md": "You need dumps of **both of your own discs**: GameCube, USA version (`GQSEAF`, revision 0), as ISO or RVZ.\n\n1. Put both files directly in one folder on the device.\n2. Open the app and choose that folder.\n3. Wait while the app builds the game. This happens once, takes about 8 minutes on a Snapdragon 8 Gen 2 and needs about 700 MB of free space. Keep the app open and the device on its charger.\n4. Press **Play**."
     }
   ]
 }

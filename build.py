@@ -46,9 +46,13 @@ def say(text):
     print(f"== {text}", flush=True)
 
 
-def run(command, cwd=None, env=None, quiet=False):
-    result = subprocess.run([str(c) for c in command], cwd=cwd, env=env, text=True, encoding="utf-8", errors="replace",
-                            stdout=subprocess.PIPE if quiet else None)
+def run(command, cwd=None, env=None, quiet=False, hidden=False):
+    """hidden is for CompetingWorlds.exe, which has no console: without it a console program opens one of its own, and what
+    it prints doesn't reach the launcher's log."""
+    options = {"stdout": sys.stdout, "stderr": sys.stderr, "creationflags": subprocess.CREATE_NO_WINDOW} if hidden else {}
+    if quiet:
+        options["stdout"] = subprocess.PIPE
+    result = subprocess.run([str(c) for c in command], cwd=cwd, env=env, text=True, encoding="utf-8", errors="replace", **options)
     if result.returncode:
         raise Stop(f"failed ({result.returncode}): {' '.join(str(c) for c in command[:6])} ...")
     return result.stdout
@@ -241,7 +245,7 @@ class Build:
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
         link.build(self.game, folder / "full.dol")
-        run([tool(), f"-j{self.args.jobs}", "--cpu", "gekko", "--gamecube", "full.dol", "out"], cwd=folder)
+        run([tool(), f"-j{self.args.jobs}", "--cpu", "gekko", "--gamecube", "full.dol", "out"], cwd=folder, hidden=bool(KIT))
         shutil.copyfile(folder / "full.dol", self.generated / "main.dol")
         say(f"Changed {hooks.apply(str(self.generated))} files for our features")
         self.mark("recompile", key)
@@ -496,13 +500,13 @@ class Build:
         program, module = self.runtime / "moderngekko-run.exe", self.work / f"pcgame/g{GAME}_recomp.dll"
         if not program.exists() or not module.exists():
             raise Stop("Build the PC version first: python build.py pc --disc1 ... --disc2 ...")
-        command = [program, "--game", self.game, "--module", module, "--user-dir", user, "--graphics", "Vulkan"]
+        command = [program, "--game", self.game, "--module", module, "--user-dir", user]
         disc2 = self.args.disc2 or state.get("disc2")
         if disc2 and Path(disc2).exists():
             command += ["--disc", Path(disc2).resolve()]
         else:
             say("No disc 2: the game will stop where it asks for it.")
-        run([*command, *self.args.extra], cwd=self.runtime)
+        run([*command, *self.args.extra], cwd=self.runtime, hidden=bool(KIT))
 
     def check(self):
         def look(what, get):
