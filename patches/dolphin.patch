@@ -1545,10 +1545,20 @@ index 87cdcba..41bd0ef 100644
                          save.m_filename);
          }
 diff --git a/Source/Core/Core/HW/GCPadEmu.cpp b/Source/Core/Core/HW/GCPadEmu.cpp
-index dff7965..e5ee73b 100644
+index dff7965..5d9d73d 100644
 --- a/Source/Core/Core/HW/GCPadEmu.cpp
 +++ b/Source/Core/Core/HW/GCPadEmu.cpp
-@@ -197,6 +197,34 @@ void GCPad::LoadDefaults(const ControllerInterface& ciface)
+@@ -94,7 +94,8 @@ GCPad::GCPad(const unsigned int index) : m_index(index)
+        _trans("If checked, the emulated controller is always connected.\n"
+               "If unchecked, the connection state of the emulated controller is linked\n"
+               "to the connection state of the real default device (if there is one).")},
+-      false);
++      // On by default: the gamepad may be plugged in later, or be another one than last time.
++      true);
+ }
+ 
+ std::string GCPad::GetName() const
+@@ -197,6 +198,34 @@ void GCPad::LoadDefaults(const ControllerInterface& ciface)
  
    // Triforce Coin
    m_triforce->SetControlExpression(2, "pulse(`Android/0/Device Sensors:Accel Down` > 15, 0.1)");
