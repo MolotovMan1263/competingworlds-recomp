@@ -343,7 +343,13 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
 
 /** Hosts [PauseView] over the running game. [EmulationActivity] pauses and resumes around it. */
 class PauseFragment : Fragment(), PauseView.Actions {
-    private val game get() = requireActivity() as EmulationActivity
+    /** Stays valid after the menu has closed, unlike [requireActivity]. */
+    private lateinit var game: EmulationActivity
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+        game = context as EmulationActivity
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
         PauseView(inflater.context, this)
