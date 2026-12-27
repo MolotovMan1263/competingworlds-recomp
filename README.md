@@ -78,8 +78,8 @@ F11 or Alt+Enter switches full screen, and Esc leaves it. Close the window to en
 
 **Quick save:** F5 saves right where you are, in battles too, and F9 goes back there. On Android, hold the left stick down for a
 second to save and the right stick to go back, or use the pause menu. If you gave those buttons a job in the game, only the pause
-menu does it. There is one quick save for each disc, and a new one replaces it. It is no substitute for saving in the game: a new
-version of the launcher may not be able to read it.
+menu does it. A new quick save replaces the one before, and loading it also puts the right disc in. It is no substitute for saving
+in the game: a new version of the launcher may not be able to read it.
 
 **Saves** imports and exports `.gci` files, the format Dolphin uses, and can go back to the last versions of each slot.
 Choose a slot and then **Edit** to change weapons, the power of the Fell Arms, armor, accessories, items, Gald, Grade, affection, cooking, levels, techs, titles, mystic artes and EX Skills. Close the game first. The save as it was becomes an older version of the slot.
@@ -139,7 +139,7 @@ The first run of this command also downloads LLVM (147 MB) and builds a compiler
 a long time and several GB. If you pass the app on, the GPL asks you to offer its source code too: this repository
 at the version you built.
 
-For a release, raise `VERSION` in `build.py` and add `--key key.properties`, a file outside this repository with
+For a release, raise `VERSION` in `recomp/__init__.py` and add `--key key.properties`, a file outside this repository with
 `keystore`, `storepass`, `keyalias` and `keypass`. The result is `C:\tw\CompetingWorlds-<version>.apk`.
 Attach `recompa.json` from the same folder to the release too: the [Recompa](https://recompa.app) catalog reads it.
 
@@ -196,7 +196,8 @@ are in `overlay/.../dolphinemu/recomp`. After a PC build, `build.py test` checks
 `launcher.py` runs `build.py` and edits the runtime's settings files. Its drawing is in `recomp/look.py`.
 
 `patches/` changes upstream files and `overlay/` adds new ones. To work on them, edit the source in
-`C:\tw\src`, then run `python build.py save-changes`. `python build.py test` runs the launcher's tests.
+`C:\tw\src`, then run `python build.py save-changes`. When `patches/` or `overlay/` changed by other means, such as an update of
+this repository, the next build brings `C:\tw\src` up to date, and first copies what it had to `C:\tw\replaced`. `python build.py test` runs the launcher's tests.
 
 ## Licence
 

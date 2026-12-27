@@ -273,7 +273,7 @@ PERCENT_TEXT = {_ATTACK: "attack", _DEFENSE: "defense", _HP: "max HP", _TP: "max
 
 MOST_GALD, MOST_GRADE, MOST_AFFECTION, MOST_LEVEL, MASTERED, RECIPES = 99_999_999, 999_999, 9999, 250, 8, 24
 _SAVE, _GRADE, _AFFECTION, _COOKING, _BALANCE = weapons._SAVE, 7976, 0x5A, 0xF4, 0x24
-_LEARNED, _BUTTONS = 0x68, range(0xD8, 0xE4, 2)
+_LEARNED, _BUTTONS, _SHORTCUTS, _OWNERS = 0x68, range(0xD8, 0xE0, 2), 0xE0, 0xE4
 _MASKS = range(_LEARNED, _LEARNED + 24, 8)  # techs that are learned, seen in the menu, and allowed for the computer
 _TITLE, _LEVEL, _COSTUME, _HAS_EXP, _OWNED = 0x0E, 0x10, 0x11, 0x18, 0x20
 _EX_SLOTS, _ANY_SKILL, _COMBINED = 0xEA, 5, 0x110  # the gems in the four slots, an EX Gem Max there, and which combinations are known
@@ -439,10 +439,17 @@ def _forget(new, who, place, arte):
     for mask in _MASKS:
         at = _member(who) + mask
         struct.pack_into(">Q", new, at, _get(new, "Q", at) & ~(1 << place))
-    # Others can have it on a shortcut.
-    for button in [_member(other) + button for other in range(len(PEOPLE)) for button in _BUTTONS]:
-        if _get(new, "H", button) == arte:
-            struct.pack_into(">H", new, button, 0)
+    # Some characters share techs, so what others have on their own buttons stays.
+    for button in _BUTTONS:
+        if _get(new, "H", _member(who) + button) == arte:
+            struct.pack_into(">H", new, _member(who) + button, 0)
+    # Everyone has two shortcuts, which can use someone else's techs. The game keeps whose it is next to them.
+    for other in range(len(PEOPLE)):
+        for i in range(2):
+            shortcut, owner = _member(other) + _SHORTCUTS + i * 2, _member(other) + _OWNERS + i
+            if _get(new, "H", shortcut) == arte and new[owner] == who + 1:
+                struct.pack_into(">H", new, shortcut, 0)
+                new[owner] = 0
 
 
 def knows(data, who, place):

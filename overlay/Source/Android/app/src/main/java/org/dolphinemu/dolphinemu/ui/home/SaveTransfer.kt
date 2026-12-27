@@ -25,7 +25,9 @@ object SaveTransfer {
         require(starts("GQSEAF")) { "This isn't a Tales of Symphonia save (.gci)." }
         val blocks = ((bytes[BLOCKS_AT].toInt() and 0xFF) shl 8) or (bytes[BLOCKS_AT + 1].toInt() and 0xFF)
         require(blocks > 0 && bytes.size == 0x40 + blocks * BLOCK) { "This save file is incomplete." }
-        return requireNotNull(runCatching { SaveReader.parse(bytes) }.getOrNull()) { "This save file is damaged." }
+        val save = requireNotNull(runCatching { SaveReader.parse(bytes) }.getOrNull()) { "This save file is damaged." }
+        requireSound(bytes)
+        return save
     }
 
     /** The file name Dolphin gives this slot. */
@@ -53,7 +55,11 @@ object SaveTransfer {
         return true
     }
 
+    private fun requireSound(bytes: ByteArray) =
+        require(SaveWeapons.usable(bytes)) { "This save file is damaged. The game couldn't load it." }
+
     fun replace(bytes: ByteArray, target: File, backups: File, keep: Boolean = true) {
+        requireSound(bytes)
         target.parentFile?.mkdirs()
         if (keep && target.exists()) {
             backups.mkdirs()

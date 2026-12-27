@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from . import weapons
+
 HEADER, BLOCK, MOST_BLOCKS = 0x40, 0x2000, 2043
 SUMMARY_END = 0x20D8 + 9 * 0x1C
 OLDER = re.compile(r"(.+)_(\d{8}-\d{6})\.gci", re.I)
@@ -97,6 +99,8 @@ def _write(path, data):
 def put(user, slot, data, keep=True):
     """Puts a save into a slot. The one that is there now becomes an older version, unless keep is False."""
     parse(data)
+    if not weapons.usable(data):
+        raise SaveError("This save file is damaged. The game couldn't load it.")
     data = data[:8] + f"TOS_{slot - 1:03d}".encode().ljust(32, b"\0") + data[40:]
     now = slots(user).get(slot)
     target = now.path if now else card(user) / f"AF-GQSE-TOS_{slot - 1:03d}.gci"

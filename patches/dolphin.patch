@@ -208,7 +208,7 @@ index 6b7596f..fa11aad 100644
  
          val usbManager = getSystemService(USB_SERVICE) as UsbManager
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt
-index 2ead4b5..97de524 100644
+index 2ead4b5..2dff037 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt
 +++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/NativeLibrary.kt
 @@ -444,6 +444,47 @@ object NativeLibrary {
@@ -241,14 +241,14 @@ index 2ead4b5..97de524 100644
 +    @JvmStatic
 +    external fun SetSymphoniaAffection(character: Int, value: Int): Boolean
 +
-+    /** Returns a Symphonia::QuickResult. */
++    /** Returns a Symphonia::QuickResult when it is over. Not for the main thread. */
 +    @JvmStatic
 +    external fun QuickSaveSymphonia(): Int
 +
 +    @JvmStatic
 +    external fun QuickLoadSymphonia(): Int
 +
-+    /** In milliseconds since 1970, or 0 when this disc has no quick save. */
++    /** In milliseconds since 1970, or 0 when there is no quick save. */
 +    @JvmStatic
 +    external fun GetSymphoniaQuickSaveTime(): Long
 +
@@ -1142,7 +1142,7 @@ index fbfccca..999b40d 100644
 +extern const Info<int> SYMPHONIA_BONUSES;
  }  // namespace Config
 diff --git a/Source/Core/Core/HW/CPU.cpp b/Source/Core/Core/HW/CPU.cpp
-index 4a95a02..cafc389 100644
+index 4a95a02..58107dc 100644
 --- a/Source/Core/Core/HW/CPU.cpp
 +++ b/Source/Core/Core/HW/CPU.cpp
 @@ -61,9 +61,12 @@ void CPUManager::ExecutePendingJobs(std::unique_lock<std::mutex>& state_lock)
@@ -1158,7 +1158,32 @@ index 4a95a02..cafc389 100644
    }
  }
  
-@@ -358,7 +361,10 @@ bool CPUManager::PauseAndLock()
+@@ -302,6 +305,11 @@ void CPUManager::SetStepping(bool stepping)
+ {
+   std::lock_guard stepping_lock(m_stepping_lock);
+   std::unique_lock state_lock(m_state_change_lock);
++  // Neither pause nor go on while a job is running, for the same reason as in PauseAndLock.
++  const auto wait_for_job = [&] {
++    if (!Core::IsCPUThread())
++      m_state_cpu_idle_cvar.wait(state_lock, [this] { return !m_state_cpu_job_active; });
++  };
+ 
+   if (stepping)
+   {
+@@ -312,10 +320,11 @@ void CPUManager::SetStepping(bool stepping)
+       while (m_state_cpu_thread_active)
+         m_state_cpu_idle_cvar.wait(state_lock);
+     }
++    wait_for_job();
+ 
+     RunAdjacentSystems(false);
+   }
+-  else if (SetStateLocked(State::Running))
++  else if (wait_for_job(); SetStateLocked(State::Running))
+   {
+     if (!Core::IsCPUThread())
+       m_state_cpu_cvar.notify_one();
+@@ -358,7 +367,10 @@ bool CPUManager::PauseAndLock()
    const bool was_unpaused = m_state == State::Running;
    SetStateLocked(State::Stepping);
  
@@ -1182,6 +1207,47 @@ index 1cd5905..2e3718b 100644
    bool m_state_paused_and_locked = false;
    bool m_state_system_request_stepping = false;
    bool m_state_cpu_step_instruction = false;
+diff --git a/Source/Core/Core/HW/DVD/DVDInterface.h b/Source/Core/Core/HW/DVD/DVDInterface.h
+index 2e3c562..13774c0 100644
+--- a/Source/Core/Core/HW/DVD/DVDInterface.h
++++ b/Source/Core/Core/HW/DVD/DVDInterface.h
+@@ -146,6 +146,9 @@ public:
+   void ChangeDisc(const Core::CPUThreadGuard& guard, const std::vector<std::string>& paths);
+   void ChangeDisc(const Core::CPUThreadGuard& guard, const std::string& new_path);
+   bool AutoChangeDisc(const Core::CPUThreadGuard& guard);
++  // Puts in another disc of the running game without the game noticing, for a savestate that was made with it.
++  // Returns false if that disc wasn't given. Must only be called on the CPU thread.
++  bool ReplaceDisc(u16 number);
+ 
+   // This function returns true and calls SConfig::SetRunningGameMetadata(Volume&, Partition&)
+   // if both of the following conditions are true:
+diff --git a/Source/Core/Core/HW/DVD/DVDInterfaceDisc.cpp b/Source/Core/Core/HW/DVD/DVDInterfaceDisc.cpp
+index 3f613a0..071c96d 100644
+--- a/Source/Core/Core/HW/DVD/DVDInterfaceDisc.cpp
++++ b/Source/Core/Core/HW/DVD/DVDInterfaceDisc.cpp
+@@ -193,6 +193,22 @@ bool DVDInterface::AutoChangeDisc(const Core::CPUThreadGuard& guard)
+   return true;
+ }
+ 
++bool DVDInterface::ReplaceDisc(const u16 number)
++{
++  for (size_t i = 0; i < m_auto_disc_change_paths.size(); ++i)
++  {
++    std::unique_ptr<DiscIO::VolumeDisc> disc =
++        DiscIO::CreateDiscForCore(m_auto_disc_change_paths[i]);
++    if (!disc || disc->GetDiscNumber() != number)
++      continue;
++    m_auto_disc_change_index = i;
++    m_disc_end_offset = GetDiscEndOffset(*disc);
++    m_system.GetDVDThread().SetDisc(std::move(disc));
++    return true;
++  }
++  return false;
++}
++
+ void DVDInterface::SetLidOpen()
+ {
+   const u32 old_value = m_DICVR.CVR;
 diff --git a/Source/Core/Core/HW/DVD/DVDThread.cpp b/Source/Core/Core/HW/DVD/DVDThread.cpp
 index c11d0da..deb1ed2 100644
 --- a/Source/Core/Core/HW/DVD/DVDThread.cpp
@@ -1372,10 +1438,10 @@ index 7b40e43..6554d5f 100644
    std::unique_ptr<DiscIO::Volume> m_disc;
  
 diff --git a/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp b/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
-index 87cdcba..41bd0ef 100644
+index 87cdcba..38fa0fb 100644
 --- a/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
 +++ b/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
-@@ -4,14 +4,18 @@
+@@ -4,14 +4,24 @@
  #include "Core/HW/GCMemcard/GCMemcardDirectory.h"
  
  #include <algorithm>
@@ -1390,11 +1456,17 @@ index 87cdcba..41bd0ef 100644
  #include <utility>
  #include <vector>
  
++#ifdef _WIN32
++#include <io.h>
++#else
++#include <unistd.h>
++#endif
++
 +#include <fmt/chrono.h>
  #include <fmt/format.h>
  
  #include "Common/Assert.h"
-@@ -36,19 +40,23 @@
+@@ -36,19 +46,23 @@
  #include "Core/HW/GCMemcard/GCMemcardUtils.h"
  #include "Core/HW/Sram.h"
  #include "Core/NetPlay/NetPlayProto.h"
@@ -1424,7 +1496,7 @@ index 87cdcba..41bd0ef 100644
  
    const std::string_view makercode(reinterpret_cast<const char*>(entry.m_makercode.data()),
                                     entry.m_makercode.size());
-@@ -248,7 +256,8 @@ GCMemcardDirectory::GCMemcardDirectory(std::string directory, ExpansionInterface
+@@ -248,7 +262,8 @@ GCMemcardDirectory::GCMemcardDirectory(std::string directory, ExpansionInterface
  
    if (failed_loads_current_game > 0)
    {
@@ -1434,7 +1506,34 @@ index 87cdcba..41bd0ef 100644
    }
  
    m_dir1.FixChecksums();
-@@ -354,6 +363,7 @@ s32 GCMemcardDirectory::Read(u32 src_address, s32 length, u8* dest_address)
+@@ -268,10 +283,15 @@ void GCMemcardDirectory::FlushThread()
+   Common::SetCurrentThreadName(fmt::format("Memcard {} flushing thread", m_card_slot).c_str());
+ 
+   constexpr std::chrono::seconds flush_interval{1};
++  constexpr std::chrono::seconds retry_interval{10};
++  bool written = true;
+   while (true)
+   {
+-    // no-op until signalled
+-    m_flush_trigger.Wait();
++    // no-op until signalled, or until it's time to try a failed write again
++    if (written)
++      m_flush_trigger.Wait();
++    else
++      m_flush_trigger.WaitFor(retry_interval);
+ 
+     if (m_exiting.TestAndClear())
+       return;
+@@ -282,7 +302,7 @@ void GCMemcardDirectory::FlushThread()
+         return;
+     }
+ 
+-    FlushToFile();
++    written = FlushToFile();
+   }
+ }
+ 
+@@ -354,6 +374,7 @@ s32 GCMemcardDirectory::Read(u32 src_address, s32 length, u8* dest_address)
  
  s32 GCMemcardDirectory::Write(u32 dest_address, s32 length, const u8* src_address)
  {
@@ -1442,7 +1541,7 @@ index 87cdcba..41bd0ef 100644
    std::unique_lock l(m_write_mutex);
    if (length != 0x80)
      INFO_LOG_FMT(EXPANSIONINTERFACE, "Writing to {:#x}. Length: {:#x}", dest_address, length);
-@@ -422,6 +432,7 @@ s32 GCMemcardDirectory::Write(u32 dest_address, s32 length, const u8* src_addres
+@@ -422,6 +443,7 @@ s32 GCMemcardDirectory::Write(u32 dest_address, s32 length, const u8* src_addres
  
  void GCMemcardDirectory::ClearBlock(u32 address)
  {
@@ -1450,10 +1549,11 @@ index 87cdcba..41bd0ef 100644
    if (address % Memcard::BLOCK_SIZE)
    {
      PanicAlertFmtT("GCMemcardDirectory: ClearBlock called with invalid block address");
-@@ -617,6 +628,50 @@ bool GCMemcardDirectory::SetUsedBlocks(int save_index)
+@@ -617,9 +639,93 @@ bool GCMemcardDirectory::SetUsedBlocks(int save_index)
    return true;
  }
  
+-void GCMemcardDirectory::FlushToFile()
 +// Copies the save file that is about to be replaced into GC/Backups, and keeps the newest ones.
 +static void BackUpSave(const std::string& path)
 +{
@@ -1481,10 +1581,11 @@ index 87cdcba..41bd0ef 100644
 +  static std::map<std::string, std::chrono::steady_clock::time_point> s_last;
 +  const auto now = std::chrono::steady_clock::now();
 +  const auto last = s_last.find(path);
-+  const bool same_save = last != s_last.end() && now - last->second < std::chrono::seconds(10);
-+  s_last[path] = now;
-+  if (same_save)
++  if (last != s_last.end() && now - last->second < std::chrono::seconds(10))
++  {
++    last->second = now;
 +    return;
++  }
 +
 +  const std::time_t time = std::time(nullptr);
 +  const std::string copy =
@@ -1492,58 +1593,141 @@ index 87cdcba..41bd0ef 100644
 +  if (!File::CopyRegularFile(path, copy))
 +  {
 +    WARN_LOG_FMT(EXPANSIONINTERFACE, "Failed to back up {} to {}", path, copy);
++    File::Delete(copy, File::IfAbsentBehavior::NoConsoleWarning);
 +    return;
 +  }
++  s_last[path] = now;
 +  for (size_t i = 0; i + KEEP <= old.size(); ++i)
 +    File::Delete(folder + old[i]);
 +}
 +
- void GCMemcardDirectory::FlushToFile()
++// Writes a new file first, and only lets a complete one take the place of the old one. A crash or full storage can't
++// damage the save that is there.
++static bool WriteSave(const Memcard::GCIFile& save)
++{
++  const std::string fresh = save.m_filename + ".new";
++  File::IOFile gci(fresh, "wb");
++  gci.WriteBytes(&save.m_gci_header, Memcard::DENTRY_SIZE);
++  for (const Memcard::GCMBlock& block : save.m_save_data)
++    gci.WriteBytes(block.m_block.data(), Memcard::BLOCK_SIZE);
++  // Onto the disk before the old save goes away.
++  bool written = gci.IsGood() && gci.Flush();
++#ifdef _WIN32
++  written = written && _commit(_fileno(gci.GetHandle())) == 0;
++#else
++  written = written && fsync(fileno(gci.GetHandle())) == 0;
++#endif
++  written = gci.Close() && written;
++  if (written && File::Rename(fresh, save.m_filename))
++    return true;
++  if (written && File::Exists(save.m_filename))
++  {
++    // On Android a save copied in over USB can belong to someone else. If it can't be replaced, move it aside. It is
++    // kept.
++    const std::string aside = save.m_filename + ".readonly";
++    File::Delete(aside, File::IfAbsentBehavior::NoConsoleWarning);
++    if (File::Rename(save.m_filename, aside))
++    {
++      if (File::Rename(fresh, save.m_filename))
++        return true;
++      File::Rename(aside, save.m_filename);
++    }
++  }
++  File::Delete(fresh, File::IfAbsentBehavior::NoConsoleWarning);
++  return false;
++}
++
++bool GCMemcardDirectory::FlushToFile()
  {
    std::unique_lock l(m_write_mutex);
-@@ -656,7 +711,22 @@ void GCMemcardDirectory::FlushToFile()
++  bool all_written = true;
+   Memcard::DEntry invalid;
+   for (Memcard::GCIFile& save : m_saves)
+   {
+@@ -627,9 +733,9 @@ void GCMemcardDirectory::FlushToFile()
+     {
+       if (save.m_gci_header.m_gamecode != Memcard::DEntry::UNINITIALIZED_GAMECODE)
+       {
+-        save.m_dirty = false;
+         if (save.m_save_data.empty())
+         {
++          save.m_dirty = false;
+           // The save's header has been changed but the actual save blocks haven't been read/written
+           // to
+           // skip flushing this file until actual save data is modified
+@@ -656,30 +762,20 @@ void GCMemcardDirectory::FlushToFile()
            }
            save.m_filename = default_save_name;
          }
+-        File::IOFile gci(save.m_filename, "wb");
+-        if (gci)
 +        if (save.m_gci_header.m_gamecode == std::array<u8, 4>{'G', 'Q', 'S', 'E'})
 +          BackUpSave(save.m_filename);
-         File::IOFile gci(save.m_filename, "wb");
-+        if (!gci && File::Exists(save.m_filename))
-+        {
-+          // On Android a save copied in over USB can belong to someone else: readable, but not
-+          // writable. Move it aside and write a new file. The old one is kept.
-+          const std::string aside = save.m_filename + ".readonly";
-+          File::Delete(aside, File::IfAbsentBehavior::NoConsoleWarning);
-+          if (File::Rename(save.m_filename, aside))
-+          {
-+            gci.Open(save.m_filename, "wb");
-+            if (!gci)
-+              File::Rename(aside, save.m_filename);
-+          }
-+        }
-         if (gci)
++        if (WriteSave(save))
          {
-           gci.WriteBytes(&save.m_gci_header, Memcard::DENTRY_SIZE);
-@@ -669,15 +739,15 @@ void GCMemcardDirectory::FlushToFile()
-           }
-           else
-           {
+-          gci.WriteBytes(&save.m_gci_header, Memcard::DENTRY_SIZE);
+-          for (const Memcard::GCMBlock& block : save.m_save_data)
+-            gci.WriteBytes(block.m_block.data(), Memcard::BLOCK_SIZE);
+-
+-          if (gci.IsGood())
+-          {
+-            Core::DisplayMessage("Wrote save contents to GCI Folder", 4000);
+-          }
+-          else
+-          {
 -            Core::DisplayMessage(
 -                fmt::format("Failed to write save contents to {}", save.m_filename), 10000);
-+            OSD::AddMessage(fmt::format("Failed to write save contents to {}", save.m_filename),
-+                            10000, OSD::Color::RED);
-             ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to save data to {}", save.m_filename);
-           }
+-            ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to save data to {}", save.m_filename);
+-          }
++          save.m_dirty = false;
++          Core::DisplayMessage("Wrote save contents to GCI Folder", 4000);
          }
          else
          {
 -          Core::DisplayMessage(
 -              fmt::format("Failed to open file at {} for writing", save.m_filename), 10000);
-+          OSD::AddMessage(fmt::format("Failed to open file at {} for writing", save.m_filename),
-+                          10000, OSD::Color::RED);
-           ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to open file at {} for writing",
-                         save.m_filename);
+-          ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to open file at {} for writing",
+-                        save.m_filename);
++          all_written = false;
++          OSD::AddMessage("Your save couldn't be written. Is the disk full? Keep the game open: it "
++                          "tries again every few seconds.",
++                          9000, OSD::Color::YELLOW);
++          ERROR_LOG_FMT(EXPANSIONINTERFACE, "Failed to save data to {}", save.m_filename);
          }
+       }
+       else if (save.m_filename.length() != 0)
+@@ -702,7 +798,8 @@ void GCMemcardDirectory::FlushToFile()
+     // this ensures that the save data for all of the current games gci files are stored in the
+     // savestate
+     const u32 gamecode = Common::swap32(save.m_gci_header.m_gamecode.data());
+-    if (gamecode != m_game_id && gamecode != 0xFFFFFFFF && !save.m_save_data.empty())
++    if (gamecode != m_game_id && gamecode != 0xFFFFFFFF && !save.m_dirty &&
++        !save.m_save_data.empty())
+     {
+       INFO_LOG_FMT(EXPANSIONINTERFACE, "Flushing savedata to disk for {}", save.m_filename);
+       save.m_save_data.clear();
+@@ -714,6 +811,7 @@ void GCMemcardDirectory::FlushToFile()
+   File::IOFile hdrfile(m_save_directory + MC_HDR, "wb");
+   hdrfile.WriteBytes(mc, BLOCK_SIZE * MC_FST_BLOCKS);
+ #endif
++  return all_written;
+ }
+ 
+ void GCMemcardDirectory::DoState(PointerWrap& p)
+diff --git a/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.h b/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.h
+index 27e45b3..b07f729 100644
+--- a/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.h
++++ b/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.h
+@@ -33,7 +33,8 @@ public:
+ 
+   static std::vector<std::string> GetFileNamesForGameID(const std::string& directory,
+                                                         const std::string& game_id);
+-  void FlushToFile();
++  // Returns false if a save couldn't be written. It stays in memory for the next try.
++  bool FlushToFile();
+   void FlushThread();
+   s32 Read(u32 src_address, s32 length, u8* dest_address) override;
+   s32 Write(u32 dest_address, s32 length, const u8* src_address) override;
 diff --git a/Source/Core/Core/HW/GCPadEmu.cpp b/Source/Core/Core/HW/GCPadEmu.cpp
 index dff7965..5d9d73d 100644
 --- a/Source/Core/Core/HW/GCPadEmu.cpp
@@ -1792,10 +1976,23 @@ index d91ec2d..46fe78d 100644
              m_guest.pc = TranslateRelAddress(m_guest.pc);
            ++m_native_dispatches;
 diff --git a/Source/Core/Core/State.cpp b/Source/Core/Core/State.cpp
-index 4f8d2c0..8b38a4c 100644
+index 4f8d2c0..6b5b789 100644
 --- a/Source/Core/Core/State.cpp
 +++ b/Source/Core/Core/State.cpp
-@@ -47,6 +47,7 @@
+@@ -11,6 +11,7 @@
+ #include <mutex>
+ #include <shared_mutex>
+ #include <string>
++#include <string_view>
+ #include <utility>
+ #include <vector>
+ 
+@@ -43,10 +44,12 @@
+ #include "Core/Movie.h"
+ #include "Core/NetPlay/NetPlayProto.h"
+ #include "Core/PowerPC/PowerPC.h"
++#include "Core/Symphonia.h"
+ #include "Core/System.h"
  
  #include "UICommon/UICommon.h"
  
@@ -1803,7 +2000,15 @@ index 4f8d2c0..8b38a4c 100644
  #include "VideoCommon/FrameDumpFFMpeg.h"
  #include "VideoCommon/OnScreenDisplay.h"
  #include "VideoCommon/VideoBackendBase.h"
-@@ -155,6 +156,26 @@ static void DoState(Core::System& system, PointerWrap& p)
+@@ -74,6 +77,7 @@ struct CompressAndDumpStateArgs
+ {
+   Common::UniqueBuffer<u8> buffer;
+   std::string filename;
++  DoneCallback on_done;
+   std::shared_lock<decltype(s_state_saves_in_progress)> task_lock;
+ };
+ 
+@@ -155,6 +159,26 @@ static void DoState(Core::System& system, PointerWrap& p)
  #endif  // USE_RETRO_ACHIEVEMENTS
  }
  
@@ -1830,75 +2035,213 @@ index 4f8d2c0..8b38a4c 100644
  static bool CheckIfStateLoadIsAllowed(Core::System& system)
  {
    if (!Core::IsRunningOrStarting(system))
-@@ -229,7 +250,7 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+@@ -212,7 +236,17 @@ static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>&
+   return 0;
+ }
+ 
+-static void CompressAndDumpState(Core::System& system, const CompressAndDumpStateArgs& save_args)
++// Tells the caller how it went, or the player if the caller doesn't want to know.
++static void Report(const DoneCallback& on_done, Result result, std::string_view problem = {})
++{
++  if (on_done)
++    on_done(result);
++  else if (result != Result::Done && !problem.empty())
++    OSD::AddMessage(std::string(problem), OSD::Duration::NORMAL, OSD::Color::RED);
++}
++
++// The state that is there now stays in place until the new one is complete.
++static bool WriteState(Core::System& system, const CompressAndDumpStateArgs& save_args)
+ {
+   const auto& buffer = save_args.buffer;
+   const std::string& filename = save_args.filename;
+@@ -228,10 +262,7 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+ 
    File::IOFile f(temp_filename, "wb");
    if (!f)
-   {
+-  {
 -    Core::DisplayMessage("Failed to create state file", 2000);
-+    OSD::AddMessage("Failed to create state file", OSD::Duration::NORMAL, OSD::Color::RED);
-     return;
-   }
+-    return;
+-  }
++    return false;
  
-@@ -241,7 +262,7 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+   WriteHeadersToFile(buffer.size(), f);
+ 
+@@ -240,14 +271,19 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+   else
      f.WriteBytes(buffer.data(), buffer.size());
  
-   if (!f.IsGood())
+-  if (!f.IsGood())
 -    Core::DisplayMessage("Failed to write state file", 2000);
-+    OSD::AddMessage("Failed to write state file", OSD::Duration::NORMAL, OSD::Color::RED);
++  // Also false if something went wrong before, such as full storage.
++  if (!f.Close())
++  {
++    File::Delete(temp_filename);
++    return false;
++  }
  
    const std::string last_state_filename = File::GetUserPath(D_STATESAVES_IDX) + "lastState.sav";
    const std::string last_state_dtmname = last_state_filename + ".dtm";
-@@ -274,11 +295,11 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+   const std::string dtmname = filename + ".dtm";
+ 
+   // Backup existing state (overwriting an existing backup, if any).
++  bool moved = false;
+   if (File::Exists(filename))
+   {
+     if (File::Exists(last_state_filename))
+@@ -255,7 +291,8 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+     if (File::Exists(last_state_dtmname))
+       File::Delete((last_state_dtmname));
+ 
+-    if (!File::Rename(filename, last_state_filename))
++    moved = File::Rename(filename, last_state_filename);
++    if (!moved)
+     {
+       Core::DisplayMessage("Failed to move previous state to state undo backup", 1000);
+     }
+@@ -273,22 +310,34 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+     File::Delete(dtmname);
  
    // Move written state to final location.
-   if (!f.Close())
+-  if (!f.Close())
 -    Core::DisplayMessage("Failed to close state file", 2000);
-+    OSD::AddMessage("Failed to close state file", OSD::Duration::NORMAL, OSD::Color::RED);
- 
+-
    if (!File::Rename(temp_filename, filename))
    {
 -    Core::DisplayMessage("Failed to rename state file", 2000);
-+    OSD::AddMessage("Failed to rename state file", OSD::Duration::NORMAL, OSD::Color::RED);
++    if (moved)
++      File::Rename(last_state_filename, filename);
++    File::Delete(temp_filename);
++    return false;
    }
++  const std::filesystem::path temp_path(filename);
++  Core::DisplayMessage(fmt::format("Saved State to {}", temp_path.filename()), 2000);
++  return true;
++}
++
++static void CompressAndDumpState(Core::System& system, const CompressAndDumpStateArgs& save_args)
++{
++  if (WriteState(system, save_args))
++    Report(save_args.on_done, Result::Done);
    else
-   {
-@@ -289,6 +310,7 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+-  {
+-    const std::filesystem::path temp_path(filename);
+-    Core::DisplayMessage(fmt::format("Saved State to {}", temp_path.filename()), 2000);
+-  }
++    Report(save_args.on_done, Result::Failed, "Failed to write state file. The storage may be full.");
+ }
  
- static void SaveAsFromCore(Core::System& system, std::string filename)
+-static void SaveAsFromCore(Core::System& system, std::string filename)
++static void SaveAsFromCore(Core::System& system, std::string filename, DoneCallback on_done = {})
  {
++  if (Symphonia::IsUnpacking(system))
++  {
++    Report(on_done, Result::NotNow, "The game is loading. Save the state again in a moment.");
++    return;
++  }
 +  const GpuThreadPause gpu_pause(system);
    const auto buffer_size_estimate = std::size_t(s_last_state_size) * 110 / 100;
    Common::UniqueBuffer<u8> buffer{buffer_size_estimate};
  
-@@ -306,7 +328,8 @@ static void SaveAsFromCore(Core::System& system, std::string filename)
+@@ -299,6 +348,7 @@ static void SaveAsFromCore(Core::System& system, std::string filename)
+     CompressAndDumpStateArgs dump_args{
+         .buffer = std::move(buffer),
+         .filename = std::move(filename),
++        .on_done = std::move(on_done),
+         .task_lock = GetStateSaveTaskLock(),
+     };
+     Core::DisplayMessage("Saving State...", 1000);
+@@ -306,21 +356,22 @@ static void SaveAsFromCore(Core::System& system, std::string filename)
    }
    else
    {
 -    Core::DisplayMessage("Unable to save: Internal DoState Error", 4000);
-+    OSD::AddMessage("Unable to save: Internal DoState Error", OSD::Duration::NORMAL,
-+                    OSD::Color::RED);
++    Report(on_done, Result::Failed, "Unable to save: Internal DoState Error");
    }
  }
  
-@@ -321,6 +344,7 @@ void SaveAs(Core::System& system, std::string filename)
- static void LoadAsFromCore(Core::System& system, std::string filename)
+-void SaveAs(Core::System& system, std::string filename)
++void SaveAs(Core::System& system, std::string filename, DoneCallback on_done)
+ {
+-  Core::RunOnCPUThread(
+-      system, [&system, filename = std::move(filename), lock = GetStateSaveTaskLock()]() mutable {
+-        SaveAsFromCore(system, std::move(filename));
+-      });
++  Core::RunOnCPUThread(system, [&system, filename = std::move(filename), on_done = std::move(on_done),
++                                lock = GetStateSaveTaskLock()]() mutable {
++    SaveAsFromCore(system, std::move(filename), std::move(on_done));
++  });
+ }
+ 
+-static void LoadAsFromCore(Core::System& system, std::string filename)
++static void LoadAsFromCore(Core::System& system, std::string filename, DoneCallback on_done = {})
  {
    s_compress_and_dump_thread.WaitForCompletion();
 +  const GpuThreadPause gpu_pause(system);
  
    auto& movie = system.GetMovie();
    if (!movie.IsJustStartingRecordingInputFromSaveState())
-@@ -365,7 +389,7 @@ static void LoadAsFromCore(Core::System& system, std::string filename)
+@@ -335,6 +386,8 @@ static void LoadAsFromCore(Core::System& system, std::string filename)
+ 
+   bool was_file_read = false;
+   bool loaded_successfully = false;
++  Result result = Result::Failed;
++  std::string_view problem;
+ 
+   {
+     Common::UniqueBuffer<u8> buffer;
+@@ -349,8 +402,15 @@ static void LoadAsFromCore(Core::System& system, std::string filename)
+ 
+   if (was_file_read)
+   {
+-    if (loaded_successfully)
++    if (loaded_successfully && !Symphonia::MatchDisc(system))
++    {
++      result = Result::OtherDisc;
++      problem = "This savestate needs the other disc of the game";
++      UndoLoadState(system);
++    }
++    else if (loaded_successfully)
+     {
++      result = Result::Done;
+       const std::filesystem::path temp_filename(filename);
+       Core::DisplayMessage(fmt::format("Loaded State from {}", temp_filename.filename()), 2000);
+       if (File::Exists(filename + ".dtm"))
+@@ -365,23 +425,28 @@ static void LoadAsFromCore(Core::System& system, std::string filename)
      }
      else
      {
 -      Core::DisplayMessage("The savestate could not be loaded", OSD::Duration::NORMAL);
-+      OSD::AddMessage("The savestate could not be loaded", OSD::Duration::NORMAL, OSD::Color::RED);
++      problem = "The savestate could not be loaded";
        UndoLoadState(system);
      }
    }
+ 
+   if (s_on_after_load_callback)
+     s_on_after_load_callback();
++  Report(on_done, result, problem);
+ }
+ 
+-void LoadAs(Core::System& system, std::string filename)
++void LoadAs(Core::System& system, std::string filename, DoneCallback on_done)
+ {
+   if (!CheckIfStateLoadIsAllowed(system))
++  {
++    Report(on_done, Result::NotNow);
+     return;
++  }
+ 
+-  Core::RunOnCPUThread(system, [&system, filename = std::move(filename)]() mutable {
+-    LoadAsFromCore(system, std::move(filename));
+-  });
++  Core::RunOnCPUThread(
++      system, [&system, filename = std::move(filename), on_done = std::move(on_done)]() mutable {
++        LoadAsFromCore(system, std::move(filename), std::move(on_done));
++      });
+ }
+ 
+ void SetOnAfterLoadCallback(AfterLoadCallbackFunc callback)
 diff --git a/Source/Core/Core/State.h b/Source/Core/Core/State.h
-index 1c4eeb0..44408f9 100644
+index 1c4eeb0..e60c4ad 100644
 --- a/Source/Core/Core/State.h
 +++ b/Source/Core/Core/State.h
 @@ -88,6 +88,7 @@ std::string GetInfoStringOfSlot(int slot, bool translate = true);
@@ -1909,6 +2252,29 @@ index 1c4eeb0..44408f9 100644
  
  // These don't happen instantly - they get scheduled as events.
  // ...But only if we're not in the main CPU thread.
+@@ -95,8 +96,20 @@ u64 GetUnixTimeOfSlot(int slot);
+ void Save(Core::System& system, int slot);
+ void Load(Core::System& system, int slot);
+ 
+-void SaveAs(Core::System& system, std::string filename);
+-void LoadAs(Core::System& system, std::string filename);
++enum class Result
++{
++  Done,
++  // The game is in the middle of something that a state can't hold. It never lasts long.
++  NotNow,
++  Failed,
++  // The state is from another disc of the game, and that one wasn't given.
++  OtherDisc,
++};
++// Called once, on another thread, when the file is complete or the state is loaded. Never called if emulation stops
++// before that. Without it, problems are shown on the screen.
++using DoneCallback = std::function<void(Result)>;
++void SaveAs(Core::System& system, std::string filename, DoneCallback on_done = {});
++void LoadAs(Core::System& system, std::string filename, DoneCallback on_done = {});
+ 
+ void LoadLastSaved(Core::System& system, int i = 1);
+ void SaveFirstSaved(Core::System& system);
 diff --git a/Source/Core/Core/StateFile.cpp b/Source/Core/Core/StateFile.cpp
 index e5facb1..6538fd9 100644
 --- a/Source/Core/Core/StateFile.cpp
@@ -1932,10 +2298,10 @@ index e5facb1..6538fd9 100644
  
    constexpr u64 MS_PER_SEC = 1000;
 diff --git a/Source/Core/DolphinNoGUI/PlatformWin32.cpp b/Source/Core/DolphinNoGUI/PlatformWin32.cpp
-index 3402fda..44dbec7 100644
+index 3402fda..4f34ec0 100644
 --- a/Source/Core/DolphinNoGUI/PlatformWin32.cpp
 +++ b/Source/Core/DolphinNoGUI/PlatformWin32.cpp
-@@ -8,7 +8,9 @@
+@@ -8,13 +8,16 @@
  #include "Core/Core.h"
  #include "Core/SavestateLayout.h"
  #include "Core/State.h"
@@ -1945,7 +2311,14 @@ index 3402fda..44dbec7 100644
  
  #include "Common/CommonPaths.h"
  #include "Common/FileUtil.h"
-@@ -36,6 +38,8 @@ constexpr UINT ID_SAVE_STATE = 41001;
+ #include "Common/StringUtil.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <chrono>
+ #include <ctime>
+ #include <filesystem>
+@@ -36,6 +39,8 @@ constexpr UINT ID_SAVE_STATE = 41001;
  constexpr UINT ID_PAUSE = 41002;
  constexpr UINT ID_MUTE = 41003;
  constexpr UINT ID_FULLSCREEN = 41004;
@@ -1954,7 +2327,7 @@ index 3402fda..44dbec7 100644
  constexpr UINT ID_LOAD_STATE_FIRST = 41100;
  constexpr UINT ID_LOAD_STATE_LAST = 41199;
  
-@@ -64,6 +68,7 @@ private:
+@@ -64,6 +69,7 @@ private:
    bool CreateMenus();
    void RefreshMenu(HMENU menu);
    void SaveStateToStatesDirectory();
@@ -1962,9 +2335,23 @@ index 3402fda..44dbec7 100644
    void ToggleFullscreen();
    void UpdateWindowPosition();
    void ProcessEvents();
-@@ -90,7 +95,11 @@ private:
+@@ -77,6 +83,9 @@ private:
+   std::vector<std::string> m_load_state_paths;
+   std::time_t m_last_save_time{};
+   std::size_t m_save_sequence{};
++  // Saving or loading waits for the game, and the game can wait for this window.
++  std::thread m_quick_thread;
++  std::atomic<bool> m_quick_busy = false;
+   bool m_fullscreen = false;
+   LONG m_windowed_style = 0;
+   RECT m_windowed_rect{};
+@@ -89,8 +98,15 @@ private:
+ 
  PlatformWin32::~PlatformWin32()
  {
++  if (m_quick_thread.joinable())
++    m_quick_thread.join();
++
    if (m_hwnd)
 +  {
 +    // The settings are already shut down, so the window's last messages must not use them.
@@ -1974,7 +2361,7 @@ index 3402fda..44dbec7 100644
  }
  
  bool PlatformWin32::RegisterRenderWindowClass()
-@@ -144,6 +153,9 @@ bool PlatformWin32::CreateMenus()
+@@ -144,6 +160,9 @@ bool PlatformWin32::CreateMenus()
    if (!m_menu || !m_file_menu || !m_load_menu || !m_view_menu)
      return false;
  
@@ -1984,31 +2371,44 @@ index 3402fda..44dbec7 100644
    AppendMenuW(m_file_menu, MF_STRING, ID_SAVE_STATE, L"&Save State\tF1");
    AppendMenuW(m_file_menu, MF_POPUP, reinterpret_cast<UINT_PTR>(m_load_menu), L"&Load State");
    AppendMenuW(m_file_menu, MF_SEPARATOR, 0, nullptr);
-@@ -229,6 +241,23 @@ void PlatformWin32::SaveStateToStatesDirectory()
+@@ -229,6 +248,36 @@ void PlatformWin32::SaveStateToStatesDirectory()
    State::SaveAs(Core::System::GetInstance(), PathToString(path));
  }
  
 +void PlatformWin32::QuickSaveOrLoad(const bool save)
 +{
-+  auto& system = Core::System::GetInstance();
-+  const Symphonia::QuickResult result =
-+      save ? Symphonia::QuickSave(system) : Symphonia::QuickLoad(system);
-+  if (result == Symphonia::QuickResult::Done)
-+    OSD::AddMessage(save ? "Quick saved. F9 brings you back here." : "Quick save loaded.",
-+                    OSD::Duration::SHORT, OSD::Color::GREEN);
-+  else if (result == Symphonia::QuickResult::NothingSaved)
-+    OSD::AddMessage("There is no quick save for this disc yet. F5 makes one.",
-+                    OSD::Duration::NORMAL, OSD::Color::RED);
-+  else
-+    OSD::AddMessage(save ? "Quick saving works while you walk around, in scenes and in battle." :
-+                           "Quick loading has to wait until the game has finished saving.",
-+                    OSD::Duration::NORMAL, OSD::Color::RED);
++  if (m_quick_busy.exchange(true))
++    return;
++  if (m_quick_thread.joinable())
++    m_quick_thread.join();
++  m_quick_thread = std::thread([this, save] {
++    using Symphonia::QuickResult;
++    auto& system = Core::System::GetInstance();
++    const QuickResult result = save ? Symphonia::QuickSave(system) : Symphonia::QuickLoad(system);
++    const char* text = "";
++    if (result == QuickResult::Done)
++      text = save ? "Quick saved. F9 brings you back here." : "Quick save loaded.";
++    else if (result == QuickResult::NothingSaved)
++      text = "There is no quick save yet. F5 makes one.";
++    else if (result == QuickResult::OtherDisc)
++      text = "This quick save needs the other disc. Choose it in the launcher.";
++    else if (result == QuickResult::Failed)
++      text = save ? "The quick save couldn't be written. Is the disk full? The last one is still there." :
++                    "The quick save couldn't be loaded.";
++    else
++      text = save ? "Quick saving works while you walk around, in scenes and in battle." :
++                    "Quick loading has to wait until the game has finished saving.";
++    const bool done = result == QuickResult::Done;
++    OSD::AddMessage(text, done ? OSD::Duration::SHORT : OSD::Duration::NORMAL,
++                    done ? OSD::Color::GREEN : OSD::Color::YELLOW);
++    m_quick_busy = false;
++  });
 +}
 +
  void PlatformWin32::ToggleFullscreen()
  {
    if (!m_fullscreen)
-@@ -241,23 +270,27 @@ void PlatformWin32::ToggleFullscreen()
+@@ -241,23 +290,27 @@ void PlatformWin32::ToggleFullscreen()
      if (!GetMonitorInfo(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
        return;
  
@@ -2038,7 +2438,7 @@ index 3402fda..44dbec7 100644
  }
  
  bool PlatformWin32::Init()
-@@ -265,10 +298,10 @@ bool PlatformWin32::Init()
+@@ -265,10 +318,10 @@ bool PlatformWin32::Init()
    if (!RegisterRenderWindowClass() || !CreateRenderWindow() || !CreateMenus())
      return false;
  
@@ -2050,7 +2450,7 @@ index 3402fda..44dbec7 100644
    }
  
    if (Config::Get(Config::MAIN_DISABLE_SCREENSAVER))
-@@ -363,6 +396,15 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
+@@ -363,6 +416,15 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
    }
    break;
  
@@ -2066,7 +2466,7 @@ index 3402fda..44dbec7 100644
    case WM_KEYDOWN:
      // Bit 30 of lParam is the previous key state: ignore auto-repeat, or holding
      // F1 down would write a state every few milliseconds.
-@@ -371,24 +413,28 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
+@@ -371,24 +433,28 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
        platform->SaveStateToStatesDirectory();
        return 0;
      }
@@ -2101,7 +2501,7 @@ index 3402fda..44dbec7 100644
      }
      break;
  
-@@ -403,7 +449,8 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
+@@ -403,7 +469,8 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
    case WM_KILLFOCUS:
      // Never leave emulation running fast because Space was released while
      // another window had focus and the key-up went elsewhere.
@@ -2111,7 +2511,7 @@ index 3402fda..44dbec7 100644
      break;
  
    case WM_SYSKEYDOWN:
-@@ -429,6 +476,10 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
+@@ -429,6 +496,10 @@ LRESULT PlatformWin32::WndProc(const HWND hwnd, const UINT msg, const WPARAM wPa
      {
        platform->SaveStateToStatesDirectory();
      }

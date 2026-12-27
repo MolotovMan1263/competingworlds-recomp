@@ -20,12 +20,13 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from recomp import (KIT, VERSION, VERSION_CODE, assets, bundle, default_work, hdpack, hooks, link, module,  # noqa: E402
+from recomp import (KIT, VERSION, VERSION_CODE, assets, bundle, default_work, hdpack, hooks, leaks, link, module,  # noqa: E402
                     read_state, settings, toolkit, write_state)
 from recomp.disc import Disc, DiscError  # noqa: E402
 
@@ -170,9 +171,17 @@ class Build:
             raise Stop(f"{path} is disc {disc.number}, not disc {number}.")
         return disc
 
+    @property
+    def changes(self):
+        """Stands for the upstream version and everything we change in it."""
+        files = sorted(p for folder in ("patches", "overlay") for p in (HERE / folder).rglob("*") if p.is_file())
+        parts = [f"{p.relative_to(HERE).as_posix()} {hashlib.sha256(p.read_bytes()).hexdigest()}" for p in files]
+        return hashlib.sha256("\n".join([COMMIT, *parts]).encode()).hexdigest()
+
     def fetch(self):
-        """Gets the pinned upstream source and adds our changes."""
-        if self.done("fetch"):
+        """Gets the pinned upstream source and adds our changes. Does it again when those have changed."""
+        key = self.changes
+        if self.done("fetch", key):
             return
         self.work.mkdir(parents=True, exist_ok=True)
         git = ["git", "-c", "core.longpaths=true", "-c", "core.autocrlf=false"]
@@ -180,18 +189,45 @@ class Build:
             run(["git", "init", "-q", self.source])
             for name, value in {"core.longpaths": "true", "core.autocrlf": "false"}.items():
                 run(["git", "-C", self.source, "config", name, value])
-        say("Downloading the upstream source")
-        run([*git, "-C", self.source, "fetch", "-q", "--depth", "1", UPSTREAM, COMMIT])
-        run([*git, "-C", self.source, "checkout", "-q", "-f", COMMIT])
-        run([*git, "-C", self.source, "submodule", "update", "--init", "--depth", "1", "-f"])
-        skip = [x for name in UNUSED for x in ("-c", f"submodule.{name}.update=none")]
-        run([*git, *skip, "-C", self.dolphin, "submodule", "update", "--init", "--recursive", "--depth", "1", "--jobs", "8", "-f"])
+        before = read_state(self.state_file)
+        if before.get("fetch") and run(["git", "-C", self.source, "rev-parse", "HEAD"], quiet=True).strip() == COMMIT:
+            self.set_aside()
+            for folder in REPOS.values():
+                run([*git, "-C", self.source / folder, "checkout", "-q", "-f", "HEAD"])
+            for name in before.get("overlay", []):  # some may be gone from the new version
+                (self.dolphin / name).unlink(missing_ok=True)
+        else:
+            say("Downloading the upstream source")
+            run([*git, "-C", self.source, "fetch", "-q", "--depth", "1", UPSTREAM, COMMIT])
+            run([*git, "-C", self.source, "checkout", "-q", "-f", COMMIT])
+            run([*git, "-C", self.source, "submodule", "update", "--init", "--depth", "1", "-f"])
+            skip = [x for name in UNUSED for x in ("-c", f"submodule.{name}.update=none")]
+            run([*git, *skip, "-C", self.dolphin, "submodule", "update", "--init", "--recursive", "--depth", "1", "--jobs", "8", "-f"])
         say("Adding our changes")
         for name, folder in REPOS.items():
             run(["git", "-C", self.source / folder, "config", "core.autocrlf", "false"])
             run([*git, "-C", self.source / folder, "apply", "--whitespace=nowarn", HERE / f"patches/{name}.patch"])
         shutil.copytree(HERE / "overlay", self.dolphin, dirs_exist_ok=True)
-        self.mark("fetch")
+        self.mark_fetched(key)
+
+    def mark_fetched(self, key):
+        self.mark("overlay", [p.relative_to(HERE / "overlay").as_posix() for p in sorted((HERE / "overlay").rglob("*")) if p.is_file()])
+        self.mark("fetch", key)
+
+    def set_aside(self):
+        """Keeps a copy of the changed source files before they are replaced: someone may have worked on them."""
+        folder = self.work / f"replaced/{time.strftime('%Y%m%d-%H%M%S')}"
+        files = {self.dolphin / p.relative_to(HERE / "overlay") for p in (HERE / "overlay").rglob("*")}
+        files |= {self.dolphin / name for name in read_state(self.state_file).get("overlay", [])}
+        for name in REPOS.values():
+            changed = run(["git", "-C", self.source / name, "diff", "--ignore-submodules", "--name-only", "-z"], quiet=True)
+            files |= {self.source / name / x for x in changed.split("\0") if x}
+        for path in sorted(files):
+            if path.is_file():
+                to = folder / path.relative_to(self.source)
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, to)
+        say(f"Our changes are newer than the source in the work folder. A copy of what it had is in {folder}")
 
     def save_changes(self):
         """For developers: writes changes made in the work folder back to patches/ and overlay/."""
@@ -202,6 +238,7 @@ class Build:
         for path in (HERE / "overlay").rglob("*"):
             if path.is_file():
                 shutil.copyfile(self.dolphin / path.relative_to(HERE / "overlay"), path)
+        self.mark_fetched(self.changes)
         say("Saved. New files have to be added to overlay/ by hand.")
 
     def extract(self):
@@ -355,7 +392,11 @@ class Build:
         out = self.work / name
         bundle.build(self, folder / "CompetingWorlds.exe", compiler, next(folder.rglob("dolrecomp.exe")), out)
         self.licences(out / "licences", {"Python.txt": python / "LICENSE.txt"})
-        bundle.pack(out, self.work / f"{name}.zip")
+        made, done = self.work / f"{name}.unchecked", self.work / f"{name}.zip"
+        done.unlink(missing_ok=True)
+        bundle.pack(out, made)
+        self.check_public(made)
+        made.replace(done)
         say(f"Done: {self.work / name}.zip")
 
     def licences(self, out, more):
@@ -446,11 +487,21 @@ class Build:
 
     def clean_app(self):
         """Removes what an earlier build put into the app, so that game data can't get into the wrong one."""
-        shutil.rmtree(self.android / "app/src/main/jniLibs", ignore_errors=True)
-        shutil.rmtree(self.android / "app/src/main/assets/symphonia", ignore_errors=True)
-        shutil.rmtree(self.android / "app/src/main/assets/licences", ignore_errors=True)
+        app = self.android / "app/src/main"
+        for folder in (app / "jniLibs", app / "assets/symphonia", app / "assets/licences"):
+            if folder.exists():
+                shutil.rmtree(folder)  # stops the build if something can't be deleted
         for name in ("toolkit.zip", "toolkit.txt"):
-            (self.android / "app/src/main/assets" / name).unlink(missing_ok=True)
+            (app / "assets" / name).unlink(missing_ok=True)
+
+    def check_public(self, archive):
+        """The last look at a download before it gets its name."""
+        say("Looking for game data in it")
+        user = self.work / "user"
+        private = [self.game, self.android / "app/src/main/assets/symphonia", self.work / "pcgame", user / "GC", user / "StateSaves"]
+        found = leaks.find(archive, [p for p in private if p.exists()])
+        if found:
+            raise Stop(f"{archive} contains {len(found)} files that must not be in a download: {', '.join(found[:5])}")
 
     def package(self, programs, suffix):
         say("Building the Android runtime")
@@ -475,7 +526,11 @@ class Build:
         else:
             self.gradle(":app:assembleDebug", *version)
             out, made = self.work / f"CompetingWorlds{suffix}.apk", "debug/app-debug.apk"
-        shutil.copyfile(self.android / "app/build/outputs/apk" / made, out)
+        made = self.android / "app/build/outputs/apk" / made
+        if suffix:
+            out.unlink(missing_ok=True)  # don't leave an older one behind if this one isn't fit
+            self.check_public(made)
+        shutil.copyfile(made, out)
         say(f"Done: {out}")
 
     def gradle(self, *tasks, extra=None):

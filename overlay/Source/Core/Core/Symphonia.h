@@ -51,18 +51,30 @@ enum class Gift : u32
 };
 bool Give(Core::System& system, Gift gift);
 
-// One quick save for each disc, because the game can't go on with the other one.
 enum class QuickResult : u32
 {
   Done = 0,
   NothingSaved = 1,
   // Only while walking around, in scenes and in battle, and never while the game writes a real save.
   NotNow = 2,
+  // The file couldn't be written or read. The quick save that was there before still is.
+  Failed = 3,
+  // The quick save was made on the other disc, and that one wasn't given.
+  OtherDisc = 4,
 };
+// These return when the file is complete or the game is back in that moment. The UI has to call them on a thread of
+// its own. Loading takes the newest quick save, and puts in the disc that belongs to it.
 QuickResult QuickSave(Core::System& system);
 QuickResult QuickLoad(Core::System& system);
-// When the quick save of this disc was made, in milliseconds since 1970. 0 if there is none.
+// When the newest quick save was made, in milliseconds since 1970. 0 if there is none.
 u64 GetQuickSaveTime();
+
+// For savestates, both on the CPU thread.
+// True while the game unpacks a file. The native unpacker keeps its progress outside of the game's memory, so a state
+// made now would go on with the wrong data.
+bool IsUnpacking(Core::System& system);
+// Puts in the disc that the game's memory says is in the drive. False if that one wasn't given.
+bool MatchDisc(Core::System& system);
 
 // Called when a disc is inserted, and whenever the game writes to the memory card.
 void SetDisc(u32 number);

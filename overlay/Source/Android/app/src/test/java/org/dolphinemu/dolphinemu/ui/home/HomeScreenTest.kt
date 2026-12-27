@@ -115,7 +115,7 @@ class HomeScreenTest {
                 .forEachIndexed { k, v -> data.putShort(who + 0x0E + 2 * k, v.toShort()) }
             data.putInt(at(0x2098) + 4 * i, 200 - 20 * i)
         }
-        return data.array()
+        return SaveWeapons.sign(data.array())
     }
 
     private fun saves() = listOf(SaveReader.parse(saveFile(1))!!, SaveReader.parse(saveFile(2))!!)
@@ -270,6 +270,7 @@ class HomeScreenTest {
     fun quickSave() {
         val said = mutableListOf<String>()
         var result = 0
+        QuickSave.background = { it() }
         QuickSave.save = { result }
         QuickSave.load = { result }
         val l3 = android.view.KeyEvent.KEYCODE_BUTTON_THUMBL
@@ -291,7 +292,22 @@ class HomeScreenTest {
         key(0, r3); wait(1100); key(1, r3)
         result = 2
         key(0, r3); wait(1100); key(1, r3)
-        assertEquals(listOf("There is no quick save for this disc yet.", "Wait until the game has finished saving."), said.drop(1))
+        assertEquals(listOf("There is no quick save yet.", "Wait until the game has finished saving."), said.drop(1))
+
+        // It only says so once the file is complete, and doesn't start a second one meanwhile.
+        val waiting = mutableListOf<() -> Unit>()
+        QuickSave.background = { waiting += it }
+        said.clear()
+        result = 3
+        repeat(2) { QuickSave.save { said += it } }
+        wait(5000)
+        assertTrue(said.isEmpty())
+        waiting.single()(); wait(10)
+        assertTrue(said.single().startsWith("The quick save couldn't be written."))
+        QuickSave.load { said += it }
+        assertEquals(2, waiting.size)
+        QuickSave.background = { it() }
+        waiting[1](); wait(10)
         QuickSave.setUses(l3, false)
         assertFalse(key(0, l3))
         assertFalse(key(0, android.view.KeyEvent.KEYCODE_BUTTON_A))
@@ -700,6 +716,20 @@ class HomeScreenTest {
         val demonFang = SaveItems.techs[0][0]
         assertTrue(SaveItems.knows(raised, demonFang))
         assertFalse(SaveItems.knows(SaveItems.setTech(raised, demonFang, false), demonFang))
+        // Zelos (5) and Kratos (8) share techs, but not their buttons.
+        val shared = SaveItems.techs[5].first { one -> SaveItems.techs[8].any { it.arte == one.arte } && one.level > 0 }
+        val member = { who: Int -> 0x2240 + 0x2B8 + who * 280 }
+        val buttons = SaveWeapons.change(before) {
+            for (who in listOf(5, 8)) it.putShort(member(who) + 0xDA, shared.arte.toShort())
+            // Lloyd has it from the one on his first shortcut and from the other on his second.
+            it.putShort(member(0) + 0xE0, shared.arte.toShort()).putShort(member(0) + 0xE2, shared.arte.toShort())
+            it.put(member(0) + 0xE4, 6).put(member(0) + 0xE5, 9)
+        }
+        val left = java.nio.ByteBuffer.wrap(SaveItems.setTech(buttons, shared, false))
+        assertEquals(0, left.getShort(member(5) + 0xDA).toInt())
+        assertEquals(shared.arte, left.getShort(member(8) + 0xDA).toInt())
+        assertEquals(listOf(0, shared.arte, 0, 9), listOf(left.getShort(member(0) + 0xE0).toInt(), left.getShort(member(0) + 0xE2).toInt(),
+            left.get(member(0) + 0xE4).toInt(), left.get(member(0) + 0xE5).toInt()))
         val skilled = SaveItems.openEx(before, listOf(3))
         assertEquals(listOf(3), (0..8).filter { SaveItems.exOpen(skilled, it) })
         assertTrue(runCatching { SaveItems.setAffection(before, 0, 5) }.isFailure)
@@ -730,17 +760,24 @@ class HomeScreenTest {
 
         // Replacing keeps the old one, also under a name of its own.
         moved.renameTo(File(card, "my save.gci"))
-        SaveTransfer.install(original.copyOf().also { it[0x1000] = 77 }, 4, card, old)
+        SaveTransfer.install(SaveItems.setGald(original, 77), 4, card, old)
         assertEquals(setOf("AF-GQSE-TOS_000.gci", "my save.gci"), card.list()!!.toSet())
         assertEquals(1, old.listFiles()!!.size)
         assertEquals(4, SaveBackup.list(old).single().save.number)
 
         for (bad in listOf(
             ByteArray(0), "hello".toByteArray(), original.copyOf(original.size - 1), original.copyOf(0x40),
-            original.copyOf().also { it[3] = 'P'.code.toByte() }, "GCSAVE".toByteArray() + original
+            original.copyOf().also { it[3] = 'P'.code.toByte() }, "GCSAVE".toByteArray() + original,
+            original.copyOf().also { it[0x3000] = (it[0x3000] + 1).toByte() } // looks right, but the game couldn't load it
         )) {
             assertTrue(runCatching { SaveTransfer.install(bad, 1, card, old) }.isFailure)
         }
+        // The same for going back to a version that has been damaged since.
+        val version = SaveBackup.list(old).single()
+        version.file.writeBytes(version.file.readBytes().also { it[0x3000] = (it[0x3000] + 1).toByte() })
+        val before = File(card, "my save.gci").readBytes()
+        assertTrue(runCatching { version.restore(card) }.isFailure)
+        assertTrue(File(card, "my save.gci").readBytes().contentEquals(before))
         assertTrue(File(card, "AF-GQSE-TOS_000.gci").readBytes().contentEquals(original))
         root.deleteRecursively()
     }

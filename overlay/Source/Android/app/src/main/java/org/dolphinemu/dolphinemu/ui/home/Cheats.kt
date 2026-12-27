@@ -141,8 +141,11 @@ object QuickSave {
     /** Replaced in tests. */
     var save: () -> Int = NativeLibrary::QuickSaveSymphonia
     var load: () -> Int = NativeLibrary::QuickLoadSymphonia
+    var background: (() -> Unit) -> Unit = { work -> Thread(work).start() }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val answer = Handler(Looper.getMainLooper())
+    private var busy = false
     private val free = mutableMapOf<Int, Boolean>()
 
     /** False when the button has been given to a game button. */
@@ -164,22 +167,43 @@ object QuickSave {
         if (key != KeyEvent.KEYCODE_BUTTON_THUMBL && key != KeyEvent.KEYCODE_BUTTON_THUMBR || !uses(key)) return false
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             release()
-            handler.postDelayed({ say(if (key == KeyEvent.KEYCODE_BUTTON_THUMBL) save() else load()) }, HOLD_MS)
+            handler.postDelayed({ if (key == KeyEvent.KEYCODE_BUTTON_THUMBL) save(say) else load(say) }, HOLD_MS)
         } else if (event.action == KeyEvent.ACTION_UP) {
             release()
         }
         return true
     }
 
-    fun save() = when (save.invoke()) {
-        0 -> "Quick saved."
-        else -> "Quick saving works while you walk around, in scenes and in battle."
+    /** [say] gets the result once the file is complete. */
+    fun save(say: (String) -> Unit) = run(save, say) {
+        when (it) {
+            0 -> "Quick saved."
+            3 -> "The quick save couldn't be written. Is the storage full? The last one is still there."
+            else -> "Quick saving works while you walk around, in scenes and in battle."
+        }
     }
 
-    fun load() = when (load.invoke()) {
-        0 -> "Quick save loaded."
-        1 -> "There is no quick save for this disc yet."
-        else -> "Wait until the game has finished saving."
+    fun load(say: (String) -> Unit) = run(load, say) {
+        when (it) {
+            0 -> "Quick save loaded."
+            1 -> "There is no quick save yet."
+            3 -> "The quick save couldn't be loaded."
+            4 -> "This quick save needs the other disc. Choose it under Discs."
+            else -> "Wait until the game has finished saving."
+        }
+    }
+
+    // It waits for the game, and the game can wait for the main thread.
+    private fun run(work: () -> Int, say: (String) -> Unit, text: (Int) -> String) {
+        if (busy) return
+        busy = true
+        background {
+            val result = work()
+            answer.post {
+                busy = false
+                say(text(result))
+            }
+        }
     }
 }
 

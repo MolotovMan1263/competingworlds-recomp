@@ -311,7 +311,7 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
         "cheats" -> "HP, TP, saving anywhere, affection and more."
         "display" -> "Resolution, widescreen, 60 fps, touch buttons and more."
         "quicksave" -> "Keeps this exact moment." + quickButton(KeyEvent.KEYCODE_BUTTON_THUMBL, "L3") + " Save in the game too."
-        "quickload" -> if (state.quickSaved == null) "There is no quick save for this disc yet."
+        "quickload" -> if (state.quickSaved == null) "There is no quick save yet."
         else "Goes back to your quick save." + quickButton(KeyEvent.KEYCODE_BUTTON_THUMBR, "R3")
         "blur" -> "The game's soft focus on the scenery. Off is sharper."
         "back" -> "Return to the menu."
@@ -441,12 +441,12 @@ class PauseFragment : Fragment(), PauseView.Actions {
 
     override fun quickSave() {
         game.closePauseMenu()
-        game.say(QuickSave.save())
+        QuickSave.save(game::say)
     }
 
     override fun quickLoad() {
         game.closePauseMenu()
-        game.say(QuickSave.load())
+        QuickSave.load(game::say)
     }
 
     /** Returns true if this only went back a page. */

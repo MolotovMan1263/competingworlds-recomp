@@ -84,14 +84,27 @@ class Work:
         threading.Thread(target=self._read, args=(log, on_line, on_end), daemon=True).start()
 
     def _read(self, log, on_line, on_end):
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with open(log, "w", encoding="utf-8") as file:
-            for line in self.process.stdout:
-                file.write(line)
-                file.flush()
-                if line.strip():
-                    self.tail = [*self.tail[-30:], line.strip()]
-                    on_line(line.strip())
+        file = None
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            file = open(log, "w", encoding="utf-8")
+        except OSError:
+            pass  # the launcher still has to know when it ends
+        for line in self.process.stdout:
+            try:
+                if file:
+                    file.write(line)
+                    file.flush()
+            except OSError:  # such as a full disk
+                file = None
+            if line.strip():
+                self.tail = [*self.tail[-30:], line.strip()]
+                on_line(line.strip())
+        try:
+            if file:
+                file.close()
+        except OSError:
+            pass
         on_end(self, self.process.wait())
 
     def stop(self):

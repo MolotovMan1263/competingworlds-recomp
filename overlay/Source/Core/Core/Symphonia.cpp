@@ -7,13 +7,17 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 
 #include <fmt/format.h>
 
 #include "Common/CommonPaths.h"
+#include "Common/Event.h"
 #include "Common/FileUtil.h"
 #include "Common/Swap.h"
 #include "Core/Config/ConfigManager.h"
@@ -21,8 +25,11 @@
 #include "Core/Config/StaticRecompSettings.h"
 #include "Core/Core.h"
 #include "Core/CoreTiming.h"
+#include "Core/HW/DVD/DVDInterface.h"
 #include "Core/HW/GPFifo.h"
+#include "Core/HW/Memmap.h"
 #include "Core/PowerPC/MMU.h"
+#include "Core/PowerPC/PowerPC.h"
 #include "Core/PowerPC/StaticRecomp/StaticRecompABI.h"
 #include "Core/State.h"
 #include "Core/System.h"
@@ -493,9 +500,51 @@ static bool CanQuickSaveOrLoad(Core::System& system)
   return IsSymphonia() && Core::IsRunning(system) && (written == 0 || Now() - written > CARD_REST);
 }
 
-static std::string QuickSavePath()
+static std::string QuickSavePath(const u32 disc)
 {
-  return fmt::format("{}quick-disc{}.sav", File::GetUserPath(D_STATESAVES_IDX), s_disc.load() + 1);
+  return fmt::format("{}quick-disc{}.sav", File::GetUserPath(D_STATESAVES_IDX), disc + 1);
+}
+
+// The disc that the newest quick save was made on
+static u32 NewestQuickSave()
+{
+  return State::GetUnixTimeOfFile(QuickSavePath(1)) > State::GetUnixTimeOfFile(QuickSavePath(0));
+}
+
+// Starts saving or loading a state, and waits until that is over.
+static QuickResult RunToEnd(Core::System& system, const std::function<void(State::DoneCallback)>& start)
+{
+  struct Outcome
+  {
+    Common::Event event;
+    std::atomic<State::Result> result = State::Result::Failed;
+  };
+  // The game takes milliseconds to unpack a file, so try again until it's done with that.
+  for (int tries = 0; tries < 100 && CanQuickSaveOrLoad(system); ++tries)
+  {
+    const auto outcome = std::make_shared<Outcome>();
+    start([outcome](State::Result result) {
+      outcome->result = result;
+      outcome->event.Set();
+    });
+    while (!outcome->event.WaitFor(std::chrono::milliseconds(50)))
+    {
+      if (!Core::IsRunning(system))
+        return QuickResult::Failed;
+    }
+    switch (outcome->result.load())
+    {
+    case State::Result::Done:
+      return QuickResult::Done;
+    case State::Result::Failed:
+      return QuickResult::Failed;
+    case State::Result::OtherDisc:
+      return QuickResult::OtherDisc;
+    case State::Result::NotNow:
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  }
+  return QuickResult::NotNow;
 }
 
 QuickResult QuickSave(Core::System& system)
@@ -507,24 +556,79 @@ QuickResult QuickSave(Core::System& system)
     return QuickResult::NotNow;
   }
   File::CreateFullPath(File::GetUserPath(D_STATESAVES_IDX));
-  State::SaveAs(system, QuickSavePath());
-  return QuickResult::Done;
+  return RunToEnd(system, [&system](State::DoneCallback done) {
+    State::SaveAs(system, QuickSavePath(s_disc), std::move(done));
+  });
 }
 
 QuickResult QuickLoad(Core::System& system)
 {
   if (!CanQuickSaveOrLoad(system))
     return QuickResult::NotNow;
-  const std::string path = QuickSavePath();
+  const std::string path = QuickSavePath(NewestQuickSave());
   if (!File::Exists(path))
     return QuickResult::NothingSaved;
-  State::LoadAs(system, path);
-  return QuickResult::Done;
+  return RunToEnd(system, [&system, &path](State::DoneCallback done) {
+    State::LoadAs(system, path, std::move(done));
+  });
 }
 
 u64 GetQuickSaveTime()
 {
-  return State::GetUnixTimeOfFile(QuickSavePath());
+  return State::GetUnixTimeOfFile(QuickSavePath(NewestQuickSave()));
+}
+
+bool IsUnpacking(Core::System& system)
+{
+  if (!IsSymphonia())
+    return false;
+  // From where recomp/hooks.py starts the native unpacker, to the end of the loop that calls it
+  constexpr auto inside = [](u32 address) { return address > 0x8015ABC4 && address < 0x8015ACCC; };
+  const u8* const ram = system.GetMemory().GetRAM();
+  const auto read = [ram](u32 address) -> u32 {
+    if (address < 0x80000000 || address > 0x817FFFFC)
+      return 0;
+    return Common::swap32(ram + (address - 0x80000000));
+  };
+  // Whether one of the functions on this stack was called from there
+  const auto calls = [&](u32 stack) {
+    for (int depth = 0; depth < 64; ++depth)
+    {
+      const u32 next = read(stack);
+      if (next <= stack)
+        return false;
+      if (inside(read(next + 4)))
+        return true;
+      stack = next;
+    }
+    return false;
+  };
+
+  const auto& ppc = system.GetPPCState();
+  if (inside(ppc.pc) || inside(LR(ppc)) || calls(ppc.gpr[1]))
+    return true;
+  // An interrupt that hasn't put the registers away yet
+  if (!ppc.msr.EE && inside(SRR0(ppc)))
+    return true;
+  // The game's other threads, and its current one during an interrupt. These are the SDK's OSThread and OSContext.
+  constexpr u32 CONTEXT = 0x800000D4, FIRST_THREAD = 0x800000DC, THREAD = 0x800000E4;
+  constexpr u32 STACK = 0x4, LINK = 0x84, PC = 0x198, NEXT = 0x2FC;
+  u32 thread = read(FIRST_THREAD);
+  for (int count = 0; thread != 0 && count < 64; ++count, thread = read(thread + NEXT))
+  {
+    if (thread == read(THREAD) && thread == read(CONTEXT))
+      continue;
+    if (inside(read(thread + PC)) || inside(read(thread + LINK)) || calls(read(thread + STACK)))
+      return true;
+  }
+  return false;
+}
+
+bool MatchDisc(Core::System& system)
+{
+  auto& drive = system.GetDVDInterface();
+  const u8 number = system.GetMemory().GetRAM()[6];
+  return !IsSymphonia() || !drive.IsDiscInside() || number == s_disc || drive.ReplaceDisc(number);
 }
 
 bool IsPressingStart()

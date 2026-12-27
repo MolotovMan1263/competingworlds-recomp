@@ -369,7 +369,9 @@ Battle God 3 0 2 0 1|War God 10 0 0 0 10 0 5|Tetra Slash 2 0 2
     private const val FLAGS = SAVE + 3229 // of the story, one bit each
     private const val VARIABLES = SAVE + 8128 // of the story, four bytes each
     private const val LEARNED = 0x68 // three lists: learned, seen in the menu, and allowed for the computer
-    private const val BUTTONS = 0xD8 // six artes on buttons
+    private const val BUTTONS = 0xD8 // four artes of their own
+    private const val SHORTCUTS = 0xE0 // two that can be someone else's ...
+    private const val OWNERS = 0xE4 // ... and whose they are, from 1
     private const val ITEMS = SAVE + 0xEAD
     private const val ITEM_LIMIT = SAVE + 7712
     private const val GRADE = SAVE + 7976
@@ -472,10 +474,16 @@ Battle God 3 0 2 0 1|War God 10 0 0 0 10 0 5|Tetra Slash 2 0 2
             val at = MEMBERS + who * MEMBER_SIZE + LEARNED + list * 8
             data.putLong(at, data.getLong(at) and (1L shl place).inv())
         }
-        // Others can have it on a shortcut.
-        for (other in SaveWeapons.people.indices) for (button in 0 until 6) {
-            val at = MEMBERS + other * MEMBER_SIZE + BUTTONS + button * 2
+        // Some characters share techs, so what others have on their own buttons stays.
+        for (button in 0 until 4) {
+            val at = MEMBERS + who * MEMBER_SIZE + BUTTONS + button * 2
             if (data.getShort(at).toInt() == arte) data.putShort(at, 0)
+        }
+        // Everyone has two shortcuts, which can use someone else's techs. The game keeps whose it is next to them.
+        for (other in SaveWeapons.people.indices) for (i in 0 until 2) {
+            val at = MEMBERS + other * MEMBER_SIZE + SHORTCUTS + i * 2
+            val owner = MEMBERS + other * MEMBER_SIZE + OWNERS + i
+            if (data.getShort(at).toInt() == arte && data.get(owner).toInt() == who + 1) data.putShort(at, 0).put(owner, 0)
         }
     }
 
