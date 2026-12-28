@@ -990,13 +990,14 @@ index 1c44ac6..1b869c4 100644
  include(":app")
 -include(":benchmark")
 diff --git a/Source/Core/Common/CMakeLists.txt b/Source/Core/Common/CMakeLists.txt
-index 807dca3..2c39d1e 100644
+index 807dca3..2552bd2 100644
 --- a/Source/Core/Common/CMakeLists.txt
 +++ b/Source/Core/Common/CMakeLists.txt
-@@ -145,6 +145,7 @@ add_library(common
+@@ -145,6 +145,8 @@ add_library(common
    StringLiteral.h
    StringUtil.cpp
    StringUtil.h
++  FlushToDisk.h
 +  StutterLog.h
    SymbolDB.cpp
    SymbolDB.h
@@ -1208,16 +1209,18 @@ index 1cd5905..2e3718b 100644
    bool m_state_system_request_stepping = false;
    bool m_state_cpu_step_instruction = false;
 diff --git a/Source/Core/Core/HW/DVD/DVDInterface.h b/Source/Core/Core/HW/DVD/DVDInterface.h
-index 2e3c562..13774c0 100644
+index 2e3c562..11f5aca 100644
 --- a/Source/Core/Core/HW/DVD/DVDInterface.h
 +++ b/Source/Core/Core/HW/DVD/DVDInterface.h
-@@ -146,6 +146,9 @@ public:
+@@ -146,6 +146,11 @@ public:
    void ChangeDisc(const Core::CPUThreadGuard& guard, const std::vector<std::string>& paths);
    void ChangeDisc(const Core::CPUThreadGuard& guard, const std::string& new_path);
    bool AutoChangeDisc(const Core::CPUThreadGuard& guard);
 +  // Puts in another disc of the running game without the game noticing, for a savestate that was made with it.
 +  // Returns false if that disc wasn't given. Must only be called on the CPU thread.
 +  bool ReplaceDisc(u16 number);
++  // Whether the next disc is on its way into the drive
++  bool IsChangingDisc() const { return !m_disc_path_to_insert.empty(); }
  
    // This function returns true and calls SConfig::SetRunningGameMetadata(Volume&, Partition&)
    // if both of the following conditions are true:
@@ -1249,7 +1252,7 @@ index 3f613a0..071c96d 100644
  {
    const u32 old_value = m_DICVR.CVR;
 diff --git a/Source/Core/Core/HW/DVD/DVDThread.cpp b/Source/Core/Core/HW/DVD/DVDThread.cpp
-index c11d0da..deb1ed2 100644
+index c11d0da..b475f68 100644
 --- a/Source/Core/Core/HW/DVD/DVDThread.cpp
 +++ b/Source/Core/Core/HW/DVD/DVDThread.cpp
 @@ -3,6 +3,8 @@
@@ -1310,6 +1313,20 @@ index c11d0da..deb1ed2 100644
  
    m_disc.reset();
  }
+@@ -83,10 +106,10 @@ void DVDThread::DoState(PointerWrap& p)
+   p.Do(had_disc);
+   if (had_disc != HasDisc())
+   {
+-    if (had_disc)
+-      PanicAlertFmtT("An inserted disc was expected but not found.");
+-    else
++    if (!had_disc)
+       m_disc.reset();
++    else if (!Symphonia::IsSymphonia())  // Symphonia::MatchDisc puts the disc in
++      PanicAlertFmtT("An inserted disc was expected but not found.");
+   }
+ 
+   // TODO: Savestates can be smaller if the buffers of results aren't saved,
 @@ -104,6 +127,8 @@ void DVDThread::SetDisc(std::unique_ptr<DiscIO::Volume> disc)
  {
    WaitUntilIdle();
@@ -1438,10 +1455,10 @@ index 7b40e43..6554d5f 100644
    std::unique_ptr<DiscIO::Volume> m_disc;
  
 diff --git a/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp b/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
-index 87cdcba..38fa0fb 100644
+index 87cdcba..164f43d 100644
 --- a/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
 +++ b/Source/Core/Core/HW/GCMemcard/GCMemcardDirectory.cpp
-@@ -4,14 +4,24 @@
+@@ -4,14 +4,18 @@
  #include "Core/HW/GCMemcard/GCMemcardDirectory.h"
  
  #include <algorithm>
@@ -1456,17 +1473,19 @@ index 87cdcba..38fa0fb 100644
  #include <utility>
  #include <vector>
  
-+#ifdef _WIN32
-+#include <io.h>
-+#else
-+#include <unistd.h>
-+#endif
-+
 +#include <fmt/chrono.h>
  #include <fmt/format.h>
  
  #include "Common/Assert.h"
-@@ -36,19 +46,23 @@
+@@ -21,6 +25,7 @@
+ #include "Common/Config/Config.h"
+ #include "Common/FileSearch.h"
+ #include "Common/FileUtil.h"
++#include "Common/FlushToDisk.h"
+ #include "Common/IOFile.h"
+ #include "Common/Logging/Log.h"
+ #include "Common/MsgHandler.h"
+@@ -36,19 +41,23 @@
  #include "Core/HW/GCMemcard/GCMemcardUtils.h"
  #include "Core/HW/Sram.h"
  #include "Core/NetPlay/NetPlayProto.h"
@@ -1496,7 +1515,7 @@ index 87cdcba..38fa0fb 100644
  
    const std::string_view makercode(reinterpret_cast<const char*>(entry.m_makercode.data()),
                                     entry.m_makercode.size());
-@@ -248,7 +262,8 @@ GCMemcardDirectory::GCMemcardDirectory(std::string directory, ExpansionInterface
+@@ -248,7 +257,8 @@ GCMemcardDirectory::GCMemcardDirectory(std::string directory, ExpansionInterface
  
    if (failed_loads_current_game > 0)
    {
@@ -1506,7 +1525,7 @@ index 87cdcba..38fa0fb 100644
    }
  
    m_dir1.FixChecksums();
-@@ -268,10 +283,15 @@ void GCMemcardDirectory::FlushThread()
+@@ -268,10 +278,15 @@ void GCMemcardDirectory::FlushThread()
    Common::SetCurrentThreadName(fmt::format("Memcard {} flushing thread", m_card_slot).c_str());
  
    constexpr std::chrono::seconds flush_interval{1};
@@ -1524,7 +1543,7 @@ index 87cdcba..38fa0fb 100644
  
      if (m_exiting.TestAndClear())
        return;
-@@ -282,7 +302,7 @@ void GCMemcardDirectory::FlushThread()
+@@ -282,7 +297,7 @@ void GCMemcardDirectory::FlushThread()
          return;
      }
  
@@ -1533,7 +1552,7 @@ index 87cdcba..38fa0fb 100644
    }
  }
  
-@@ -354,6 +374,7 @@ s32 GCMemcardDirectory::Read(u32 src_address, s32 length, u8* dest_address)
+@@ -354,6 +369,7 @@ s32 GCMemcardDirectory::Read(u32 src_address, s32 length, u8* dest_address)
  
  s32 GCMemcardDirectory::Write(u32 dest_address, s32 length, const u8* src_address)
  {
@@ -1541,7 +1560,7 @@ index 87cdcba..38fa0fb 100644
    std::unique_lock l(m_write_mutex);
    if (length != 0x80)
      INFO_LOG_FMT(EXPANSIONINTERFACE, "Writing to {:#x}. Length: {:#x}", dest_address, length);
-@@ -422,6 +443,7 @@ s32 GCMemcardDirectory::Write(u32 dest_address, s32 length, const u8* src_addres
+@@ -422,6 +438,7 @@ s32 GCMemcardDirectory::Write(u32 dest_address, s32 length, const u8* src_addres
  
  void GCMemcardDirectory::ClearBlock(u32 address)
  {
@@ -1549,89 +1568,112 @@ index 87cdcba..38fa0fb 100644
    if (address % Memcard::BLOCK_SIZE)
    {
      PanicAlertFmtT("GCMemcardDirectory: ClearBlock called with invalid block address");
-@@ -617,9 +639,93 @@ bool GCMemcardDirectory::SetUsedBlocks(int save_index)
+@@ -617,9 +634,116 @@ bool GCMemcardDirectory::SetUsedBlocks(int save_index)
    return true;
  }
  
 -void GCMemcardDirectory::FlushToFile()
-+// Copies the save file that is about to be replaced into GC/Backups, and keeps the newest ones.
-+static void BackUpSave(const std::string& path)
++constexpr size_t KEPT_BACKUPS = 10;
++
++static std::string BackupFolder()
 +{
-+  constexpr size_t KEEP = 10;
-+  if (!File::Exists(path))
-+    return;
++  return File::GetUserPath(D_GCUSER_IDX) + "Backups" DIR_SEP;
++}
++
++// Copies the save file that is about to be replaced into GC/Backups. Returns the copy's path, or nothing if there is no
++// new one.
++static std::string BackUpSave(const std::string& path)
++{
++  const std::string folder = BackupFolder();
++  if (!File::Exists(path) || !File::CreateFullPath(folder))
++    return {};
++
 +  std::string name;
 +  SplitPath(path, nullptr, &name, nullptr);
-+  const std::string folder = File::GetUserPath(D_GCUSER_IDX) + "Backups" DIR_SEP;
-+  if (!File::CreateFullPath(folder))
-+    return;
++  const std::time_t time = std::time(nullptr);
++  const std::string copy =
++      fmt::format("{}{}_{:%Y%m%d-%H%M%S}.gci", folder, name, *std::localtime(&time));
++  if (File::Exists(copy))
++    return {};
++  if (File::CopyRegularFile(path, copy))
++    return copy;
++  WARN_LOG_FMT(EXPANSIONINTERFACE, "Failed to back up {} to {}", path, copy);
++  File::Delete(copy, File::IfAbsentBehavior::NoConsoleWarning);
++  return {};
++}
 +
-+  std::vector<std::string> old;
++// Keeps the newest backups of a save. Only once the new save is in place: a write that fails again and again would
++// otherwise push out all of them.
++static void PruneBackups(const std::string& path)
++{
++  std::string name;
++  SplitPath(path, nullptr, &name, nullptr);
++  const std::string folder = BackupFolder();
++  std::vector<std::string> backups;
 +  for (const File::FSTEntry& entry : File::ScanDirectoryTree(folder, false).children)
 +  {
 +    if (!entry.isDirectory && entry.virtualName.starts_with(name + "_") &&
 +        entry.virtualName.ends_with(".gci"))
 +    {
-+      old.push_back(entry.virtualName);
++      backups.push_back(entry.virtualName);
 +    }
 +  }
-+  std::ranges::sort(old);
++  std::ranges::sort(backups);
++  for (size_t i = 0; i + KEPT_BACKUPS < backups.size(); ++i)
++    File::Delete(folder + backups[i]);
++}
 +
-+  // One save can be written in several goes. The first copy has the complete old save.
-+  static std::map<std::string, std::chrono::steady_clock::time_point> s_last;
-+  const auto now = std::chrono::steady_clock::now();
-+  const auto last = s_last.find(path);
-+  if (last != s_last.end() && now - last->second < std::chrono::seconds(10))
-+  {
-+    last->second = now;
-+    return;
-+  }
-+
-+  const std::time_t time = std::time(nullptr);
-+  const std::string copy =
-+      fmt::format("{}{}_{:%Y%m%d-%H%M%S}.gci", folder, name, *std::localtime(&time));
-+  if (!File::CopyRegularFile(path, copy))
-+  {
-+    WARN_LOG_FMT(EXPANSIONINTERFACE, "Failed to back up {} to {}", path, copy);
-+    File::Delete(copy, File::IfAbsentBehavior::NoConsoleWarning);
-+    return;
-+  }
-+  s_last[path] = now;
-+  for (size_t i = 0; i + KEEP <= old.size(); ++i)
-+    File::Delete(folder + old[i]);
++static bool ReplaceSave(const std::string& fresh, const std::string& path)
++{
++  if (File::Rename(fresh, path))
++    return true;
++  if (!File::Exists(path))
++    return false;
++  // On Android a save copied in over USB can belong to someone else. If it can't be replaced, move it aside. It is kept.
++  const std::string aside = path + ".readonly";
++  File::Delete(aside, File::IfAbsentBehavior::NoConsoleWarning);
++  if (!File::Rename(path, aside))
++    return false;
++  if (File::Rename(fresh, path))
++    return true;
++  File::Rename(aside, path);
++  return false;
 +}
 +
 +// Writes a new file first, and only lets a complete one take the place of the old one. A crash or full storage can't
 +// damage the save that is there.
 +static bool WriteSave(const Memcard::GCIFile& save)
 +{
-+  const std::string fresh = save.m_filename + ".new";
++  const std::string& path = save.m_filename;
++  const std::string fresh = path + ".new";
 +  File::IOFile gci(fresh, "wb");
 +  gci.WriteBytes(&save.m_gci_header, Memcard::DENTRY_SIZE);
 +  for (const Memcard::GCMBlock& block : save.m_save_data)
 +    gci.WriteBytes(block.m_block.data(), Memcard::BLOCK_SIZE);
 +  // Onto the disk before the old save goes away.
-+  bool written = gci.IsGood() && gci.Flush();
-+#ifdef _WIN32
-+  written = written && _commit(_fileno(gci.GetHandle())) == 0;
-+#else
-+  written = written && fsync(fileno(gci.GetHandle())) == 0;
-+#endif
-+  written = gci.Close() && written;
-+  if (written && File::Rename(fresh, save.m_filename))
-+    return true;
-+  if (written && File::Exists(save.m_filename))
++  const bool written = File::FlushToDisk(gci);
++  if (gci.Close() && written)
 +  {
-+    // On Android a save copied in over USB can belong to someone else. If it can't be replaced, move it aside. It is
-+    // kept.
-+    const std::string aside = save.m_filename + ".readonly";
-+    File::Delete(aside, File::IfAbsentBehavior::NoConsoleWarning);
-+    if (File::Rename(save.m_filename, aside))
++    // One save can be written in several goes. The first backup has the complete old save.
++    static std::map<std::string, std::chrono::steady_clock::time_point> s_replaced;
++    const auto now = std::chrono::steady_clock::now();
++    const auto last = s_replaced.find(path);
++    const bool is_next_go =
++        last != s_replaced.end() && now - last->second < std::chrono::seconds(10);
++    std::string backup;
++    if (!is_next_go && save.m_gci_header.m_gamecode == std::array<u8, 4>{'G', 'Q', 'S', 'E'})
++      backup = BackUpSave(path);
++
++    if (ReplaceSave(fresh, path))
 +    {
-+      if (File::Rename(fresh, save.m_filename))
-+        return true;
-+      File::Rename(aside, save.m_filename);
++      s_replaced[path] = now;
++      if (!backup.empty())
++        PruneBackups(path);
++      return true;
 +    }
++    // The old save is still there, so this would only be another copy of it.
++    if (!backup.empty())
++      File::Delete(backup);
 +  }
 +  File::Delete(fresh, File::IfAbsentBehavior::NoConsoleWarning);
 +  return false;
@@ -1644,7 +1686,7 @@ index 87cdcba..38fa0fb 100644
    Memcard::DEntry invalid;
    for (Memcard::GCIFile& save : m_saves)
    {
-@@ -627,9 +733,9 @@ void GCMemcardDirectory::FlushToFile()
+@@ -627,9 +751,9 @@ void GCMemcardDirectory::FlushToFile()
      {
        if (save.m_gci_header.m_gamecode != Memcard::DEntry::UNINITIALIZED_GAMECODE)
        {
@@ -1655,14 +1697,12 @@ index 87cdcba..38fa0fb 100644
            // The save's header has been changed but the actual save blocks haven't been read/written
            // to
            // skip flushing this file until actual save data is modified
-@@ -656,30 +762,20 @@ void GCMemcardDirectory::FlushToFile()
+@@ -656,30 +780,18 @@ void GCMemcardDirectory::FlushToFile()
            }
            save.m_filename = default_save_name;
          }
 -        File::IOFile gci(save.m_filename, "wb");
 -        if (gci)
-+        if (save.m_gci_header.m_gamecode == std::array<u8, 4>{'G', 'Q', 'S', 'E'})
-+          BackUpSave(save.m_filename);
 +        if (WriteSave(save))
          {
 -          gci.WriteBytes(&save.m_gci_header, Memcard::DENTRY_SIZE);
@@ -1696,7 +1736,7 @@ index 87cdcba..38fa0fb 100644
          }
        }
        else if (save.m_filename.length() != 0)
-@@ -702,7 +798,8 @@ void GCMemcardDirectory::FlushToFile()
+@@ -702,7 +814,8 @@ void GCMemcardDirectory::FlushToFile()
      // this ensures that the save data for all of the current games gci files are stored in the
      // savestate
      const u32 gamecode = Common::swap32(save.m_gci_header.m_gamecode.data());
@@ -1706,7 +1746,7 @@ index 87cdcba..38fa0fb 100644
      {
        INFO_LOG_FMT(EXPANSIONINTERFACE, "Flushing savedata to disk for {}", save.m_filename);
        save.m_save_data.clear();
-@@ -714,6 +811,7 @@ void GCMemcardDirectory::FlushToFile()
+@@ -714,6 +827,7 @@ void GCMemcardDirectory::FlushToFile()
    File::IOFile hdrfile(m_save_directory + MC_HDR, "wb");
    hdrfile.WriteBytes(mc, BLOCK_SIZE * MC_FST_BLOCKS);
  #endif
@@ -1976,7 +2016,7 @@ index d91ec2d..46fe78d 100644
              m_guest.pc = TranslateRelAddress(m_guest.pc);
            ++m_native_dispatches;
 diff --git a/Source/Core/Core/State.cpp b/Source/Core/Core/State.cpp
-index 4f8d2c0..6b5b789 100644
+index 4f8d2c0..fb8b754 100644
 --- a/Source/Core/Core/State.cpp
 +++ b/Source/Core/Core/State.cpp
 @@ -11,6 +11,7 @@
@@ -1987,7 +2027,15 @@ index 4f8d2c0..6b5b789 100644
  #include <utility>
  #include <vector>
  
-@@ -43,10 +44,12 @@
+@@ -23,6 +24,7 @@
+ #include "Common/CommonTypes.h"
+ #include "Common/Contains.h"
+ #include "Common/FileUtil.h"
++#include "Common/FlushToDisk.h"
+ #include "Common/IOFile.h"
+ #include "Common/Logging/Log.h"
+ #include "Common/MsgHandler.h"
+@@ -43,10 +45,12 @@
  #include "Core/Movie.h"
  #include "Core/NetPlay/NetPlayProto.h"
  #include "Core/PowerPC/PowerPC.h"
@@ -2000,7 +2048,7 @@ index 4f8d2c0..6b5b789 100644
  #include "VideoCommon/FrameDumpFFMpeg.h"
  #include "VideoCommon/OnScreenDisplay.h"
  #include "VideoCommon/VideoBackendBase.h"
-@@ -74,6 +77,7 @@ struct CompressAndDumpStateArgs
+@@ -74,6 +78,7 @@ struct CompressAndDumpStateArgs
  {
    Common::UniqueBuffer<u8> buffer;
    std::string filename;
@@ -2008,7 +2056,7 @@ index 4f8d2c0..6b5b789 100644
    std::shared_lock<decltype(s_state_saves_in_progress)> task_lock;
  };
  
-@@ -155,6 +159,26 @@ static void DoState(Core::System& system, PointerWrap& p)
+@@ -155,6 +160,26 @@ static void DoState(Core::System& system, PointerWrap& p)
  #endif  // USE_RETRO_ACHIEVEMENTS
  }
  
@@ -2035,7 +2083,7 @@ index 4f8d2c0..6b5b789 100644
  static bool CheckIfStateLoadIsAllowed(Core::System& system)
  {
    if (!Core::IsRunningOrStarting(system))
-@@ -212,7 +236,17 @@ static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>&
+@@ -212,7 +237,17 @@ static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>&
    return 0;
  }
  
@@ -2054,7 +2102,7 @@ index 4f8d2c0..6b5b789 100644
  {
    const auto& buffer = save_args.buffer;
    const std::string& filename = save_args.filename;
-@@ -228,10 +262,7 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+@@ -228,10 +263,7 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
  
    File::IOFile f(temp_filename, "wb");
    if (!f)
@@ -2066,14 +2114,15 @@ index 4f8d2c0..6b5b789 100644
  
    WriteHeadersToFile(buffer.size(), f);
  
-@@ -240,14 +271,19 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
+@@ -240,55 +272,73 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
    else
      f.WriteBytes(buffer.data(), buffer.size());
  
 -  if (!f.IsGood())
 -    Core::DisplayMessage("Failed to write state file", 2000);
 +  // Also false if something went wrong before, such as full storage.
-+  if (!f.Close())
++  const bool written = File::FlushToDisk(f);
++  if (!f.Close() || !written)
 +  {
 +    File::Delete(temp_filename);
 +    return false;
@@ -2083,41 +2132,63 @@ index 4f8d2c0..6b5b789 100644
    const std::string last_state_dtmname = last_state_filename + ".dtm";
    const std::string dtmname = filename + ".dtm";
  
-   // Backup existing state (overwriting an existing backup, if any).
-+  bool moved = false;
+-  // Backup existing state (overwriting an existing backup, if any).
++  // Backup existing state (overwriting an existing backup, if any). This is a copy, so that there is a complete state
++  // under the usual name at every moment, even if the app gets closed halfway.
++  bool backed_up = false;
    if (File::Exists(filename))
    {
-     if (File::Exists(last_state_filename))
-@@ -255,7 +291,8 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
-     if (File::Exists(last_state_dtmname))
-       File::Delete((last_state_dtmname));
- 
--    if (!File::Rename(filename, last_state_filename))
-+    moved = File::Rename(filename, last_state_filename);
-+    if (!moved)
-     {
-       Core::DisplayMessage("Failed to move previous state to state undo backup", 1000);
-     }
-@@ -273,22 +310,34 @@ static void CompressAndDumpState(Core::System& system, const CompressAndDumpStat
-     File::Delete(dtmname);
- 
-   // Move written state to final location.
--  if (!f.Close())
--    Core::DisplayMessage("Failed to close state file", 2000);
+-    if (File::Exists(last_state_filename))
+-      File::Delete((last_state_filename));
+-    if (File::Exists(last_state_dtmname))
+-      File::Delete((last_state_dtmname));
 -
-   if (!File::Rename(temp_filename, filename))
-   {
--    Core::DisplayMessage("Failed to rename state file", 2000);
-+    if (moved)
-+      File::Rename(last_state_filename, filename);
+-    if (!File::Rename(filename, last_state_filename))
++    const std::string copy = last_state_filename + ".new";
++    backed_up = File::CopyRegularFile(filename, copy) && File::Rename(copy, last_state_filename);
++    if (backed_up)
+     {
+-      Core::DisplayMessage("Failed to move previous state to state undo backup", 1000);
++      if (File::Exists(last_state_dtmname))
++        File::Delete(last_state_dtmname);
+     }
+-    else if (File::Exists(dtmname))
++    else
+     {
+-      if (!File::Rename(dtmname, last_state_dtmname))
+-        Core::DisplayMessage("Failed to move previous state's dtm to state undo backup", 1000);
++      File::Delete(copy, File::IfAbsentBehavior::NoConsoleWarning);
++      Core::DisplayMessage("Failed to copy previous state to state undo backup", 1000);
+     }
+   }
+ 
++  // Move written state to final location.
++  if (!File::Rename(temp_filename, filename))
++  {
 +    File::Delete(temp_filename);
 +    return false;
-   }
++  }
++
++  if (backed_up && File::Exists(dtmname) && !File::Rename(dtmname, last_state_dtmname))
++    Core::DisplayMessage("Failed to move previous state's dtm to state undo backup", 1000);
+   auto& movie = system.GetMovie();
+   if ((movie.IsMovieActive()) && !movie.IsJustStartingRecordingInputFromSaveState())
+     movie.SaveRecording(dtmname);
+   else if (!movie.IsMovieActive())
+     File::Delete(dtmname);
+ 
+-  // Move written state to final location.
+-  if (!f.Close())
+-    Core::DisplayMessage("Failed to close state file", 2000);
 +  const std::filesystem::path temp_path(filename);
 +  Core::DisplayMessage(fmt::format("Saved State to {}", temp_path.filename()), 2000);
 +  return true;
 +}
-+
+ 
+-  if (!File::Rename(temp_filename, filename))
+-  {
+-    Core::DisplayMessage("Failed to rename state file", 2000);
+-  }
 +static void CompressAndDumpState(Core::System& system, const CompressAndDumpStateArgs& save_args)
 +{
 +  if (WriteState(system, save_args))
@@ -2133,7 +2204,7 @@ index 4f8d2c0..6b5b789 100644
 -static void SaveAsFromCore(Core::System& system, std::string filename)
 +static void SaveAsFromCore(Core::System& system, std::string filename, DoneCallback on_done = {})
  {
-+  if (Symphonia::IsUnpacking(system))
++  if (Symphonia::IsUnpacking(system) || Symphonia::IsChangingDisc(system))
 +  {
 +    Report(on_done, Result::NotNow, "The game is loading. Save the state again in a moment.");
 +    return;
@@ -2142,7 +2213,7 @@ index 4f8d2c0..6b5b789 100644
    const auto buffer_size_estimate = std::size_t(s_last_state_size) * 110 / 100;
    Common::UniqueBuffer<u8> buffer{buffer_size_estimate};
  
-@@ -299,6 +348,7 @@ static void SaveAsFromCore(Core::System& system, std::string filename)
+@@ -299,6 +349,7 @@ static void SaveAsFromCore(Core::System& system, std::string filename)
      CompressAndDumpStateArgs dump_args{
          .buffer = std::move(buffer),
          .filename = std::move(filename),
@@ -2150,7 +2221,7 @@ index 4f8d2c0..6b5b789 100644
          .task_lock = GetStateSaveTaskLock(),
      };
      Core::DisplayMessage("Saving State...", 1000);
-@@ -306,21 +356,22 @@ static void SaveAsFromCore(Core::System& system, std::string filename)
+@@ -306,21 +357,22 @@ static void SaveAsFromCore(Core::System& system, std::string filename)
    }
    else
    {
@@ -2180,7 +2251,7 @@ index 4f8d2c0..6b5b789 100644
  
    auto& movie = system.GetMovie();
    if (!movie.IsJustStartingRecordingInputFromSaveState())
-@@ -335,6 +386,8 @@ static void LoadAsFromCore(Core::System& system, std::string filename)
+@@ -335,6 +387,8 @@ static void LoadAsFromCore(Core::System& system, std::string filename)
  
    bool was_file_read = false;
    bool loaded_successfully = false;
@@ -2189,7 +2260,7 @@ index 4f8d2c0..6b5b789 100644
  
    {
      Common::UniqueBuffer<u8> buffer;
-@@ -349,8 +402,15 @@ static void LoadAsFromCore(Core::System& system, std::string filename)
+@@ -349,8 +403,15 @@ static void LoadAsFromCore(Core::System& system, std::string filename)
  
    if (was_file_read)
    {
@@ -2206,7 +2277,7 @@ index 4f8d2c0..6b5b789 100644
        const std::filesystem::path temp_filename(filename);
        Core::DisplayMessage(fmt::format("Loaded State from {}", temp_filename.filename()), 2000);
        if (File::Exists(filename + ".dtm"))
-@@ -365,23 +425,28 @@ static void LoadAsFromCore(Core::System& system, std::string filename)
+@@ -365,23 +426,28 @@ static void LoadAsFromCore(Core::System& system, std::string filename)
      }
      else
      {

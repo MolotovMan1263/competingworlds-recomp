@@ -513,6 +513,17 @@ class HomeScreenTest {
         assertTrue(File(card, "AF-GQSE-TOS_000.gci").readBytes().contentEquals(original))
         assertEquals(1, card.listFiles()!!.size)
         assertTrue(SaveBackup.list(old).first().file.readBytes().contentEquals(changed))
+        // A file with this slot's usual name can hold another slot, or something else. It has to stay.
+        for (other in listOf(original.copyOf().also { it[14] = '4'.code.toByte() }, "broken".toByteArray())) {
+            File(card, "AF-GQSE-TOS_000.gci").writeBytes(other)
+            backups.last().restore(card)
+            assertTrue(File(card, "AF-GQSE-TOS_000.gci").readBytes().contentEquals(other))
+            assertEquals("AF-GQSE-TOS_0000.gci", SaveTransfer.find(card, 1)!!.name)
+            SaveTransfer.install(original, 1, card, old)
+            assertEquals(2, card.listFiles()!!.size)
+            assertTrue(File(card, "AF-GQSE-TOS_0000.gci").delete())
+        }
+        File(card, "AF-GQSE-TOS_000.gci").writeBytes(original)
         // The slot's file may have another name by now. There can only be one for each slot.
         File(card, "AF-GQSE-TOS_000.gci").renameTo(File(card, "mine.gci"))
         backups.last().restore(card)

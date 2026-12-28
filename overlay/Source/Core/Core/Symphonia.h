@@ -69,12 +69,17 @@ QuickResult QuickLoad(Core::System& system);
 // When the newest quick save was made, in milliseconds since 1970. 0 if there is none.
 u64 GetQuickSaveTime();
 
-// For savestates, both on the CPU thread.
+// Whether the USA version of the game is running
+bool IsSymphonia();
+
+// For savestates, all on the CPU thread.
 // True while the game unpacks a file. The native unpacker keeps its progress outside of the game's memory, so a state
 // made now would go on with the wrong data.
 bool IsUnpacking(Core::System& system);
 // Puts in the disc that the game's memory says is in the drive. False if that one wasn't given.
 bool MatchDisc(Core::System& system);
+// True in the second between taking a disc out and putting the other one in
+bool IsChangingDisc(Core::System& system);
 
 // Called when a disc is inserted, and whenever the game writes to the memory card.
 void SetDisc(u32 number);

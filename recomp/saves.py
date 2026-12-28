@@ -11,8 +11,9 @@ from datetime import datetime
 from pathlib import Path
 
 from . import weapons
+from .weapons import HEADER
 
-HEADER, BLOCK, MOST_BLOCKS = 0x40, 0x2000, 2043
+BLOCK, MOST_BLOCKS = 0x2000, 2043
 SUMMARY_END = 0x20D8 + 9 * 0x1C
 OLDER = re.compile(r"(.+)_(\d{8}-\d{6})\.gci", re.I)
 
@@ -96,14 +97,25 @@ def _write(path, data):
     os.replace(part, path)
 
 
+def _place(user, slot):
+    """The file that a slot's save belongs in. A slot can be in a file of any name, so one with this slot's usual name
+    may hold another slot, or something that can't be read. That one has to stay."""
+    now = slots(user).get(slot)
+    if now:
+        return now.path
+    path = card(user) / f"AF-GQSE-TOS_{slot - 1:03d}.gci"
+    while path.exists():
+        path = path.with_name(f"{path.stem}0.gci")  # as the game's memory card does it
+    return path
+
+
 def put(user, slot, data, keep=True):
     """Puts a save into a slot. The one that is there now becomes an older version, unless keep is False."""
     parse(data)
     if not weapons.usable(data):
         raise SaveError("This save file is damaged. The game couldn't load it.")
     data = data[:8] + f"TOS_{slot - 1:03d}".encode().ljust(32, b"\0") + data[40:]
-    now = slots(user).get(slot)
-    target = now.path if now else card(user) / f"AF-GQSE-TOS_{slot - 1:03d}.gci"
+    target = _place(user, slot)
     if keep and target.exists():
         kept = older(user) / f"{target.stem}_{time.strftime('%Y%m%d-%H%M%S')}.gci"
         if not kept.exists():  # twice within a second: the first one is the older save, so keep that

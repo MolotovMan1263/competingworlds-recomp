@@ -37,13 +37,21 @@ object SaveTransfer {
     fun find(card: File, slot: Int): File? = card.listFiles { file -> file.name.endsWith(".gci", ignoreCase = true) }
         .orEmpty().firstOrNull { file -> runCatching { SaveReader.readOne(file)?.number }.getOrNull() == slot }
 
+    /**
+     * The file that a slot's save belongs in. A slot can be in a file of any name, so one with this slot's usual name may
+     * hold another slot, or something that can't be read. That one has to stay.
+     */
+    fun place(card: File, slot: Int): File = find(card, slot) ?: generateSequence(File(card, fileName(slot))) { file ->
+        File(card, file.name.removeSuffix(".gci") + "0.gci") // as the game's memory card does it
+    }.first { !it.exists() }
+
     /** Puts a save into [slot]. What is there now is kept as a backup, unless [keep] is false. Only while the game isn't running. */
     fun install(bytes: ByteArray, slot: Int, card: File, backups: File, keep: Boolean = true) {
         check(bytes)
         val moved = bytes.copyOf()
         val name = "TOS_%03d".format(Locale.ROOT, slot - 1).toByteArray(Charsets.US_ASCII)
         for (i in 0 until NAME_SIZE) moved[NAME_AT + i] = name.getOrElse(i) { 0 }
-        replace(moved, find(card, slot) ?: File(card, fileName(slot)), backups, keep)
+        replace(moved, place(card, slot), backups, keep)
     }
 
     /** Changes the save in [slot]. Returns false if that made no difference, and then nothing is written or backed up. */

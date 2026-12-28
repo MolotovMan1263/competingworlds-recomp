@@ -19,7 +19,7 @@ def contents(archive, inside=""):
                 continue
             data = z.read(info)
             yield inside + info.filename, data
-            if info.filename.endswith(".zip"):
+            if info.filename.lower().endswith((".zip", ".jar", ".apk")):
                 yield from contents(io.BytesIO(data), f"{inside}{info.filename}/")
 
 

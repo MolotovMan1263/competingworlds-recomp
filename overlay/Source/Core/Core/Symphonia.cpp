@@ -136,11 +136,6 @@ constexpr u8 BOX_STEP_WAIT = 0, BOX_STEP_CHANGE = 3;
 std::mutex s_status_mutex;
 Status s_status{};
 
-bool IsSymphonia()
-{
-  return SConfig::GetInstance().GetGameID() == "GQSEAF";
-}
-
 std::optional<u32> FindSave(const Core::CPUThreadGuard& guard)
 {
   if (!IsSymphonia() || !MMU::HostIsRAMAddress(guard, SAVE_POINTER))
@@ -433,6 +428,11 @@ void SkipIntro(const Core::CPUThreadGuard& guard)
 }
 }  // namespace
 
+bool IsSymphonia()
+{
+  return SConfig::GetInstance().GetGameID() == "GQSEAF";
+}
+
 void ApplyFrame(const Core::CPUThreadGuard& guard)
 {
   if (!IsSymphonia())
@@ -626,9 +626,19 @@ bool IsUnpacking(Core::System& system)
 
 bool MatchDisc(Core::System& system)
 {
+  if (!IsSymphonia())
+    return true;
   auto& drive = system.GetDVDInterface();
   const u8 number = system.GetMemory().GetRAM()[6];
-  return !IsSymphonia() || !drive.IsDiscInside() || number == s_disc || drive.ReplaceDisc(number);
+  // Without a disc, the state is either from the middle of a change, which goes on by itself, or it was loaded during
+  // one. Loading cancelled that change then.
+  const bool matches = drive.IsDiscInside() ? number == s_disc : drive.IsChangingDisc();
+  return matches || drive.ReplaceDisc(number);
+}
+
+bool IsChangingDisc(Core::System& system)
+{
+  return IsSymphonia() && system.GetDVDInterface().IsChangingDisc();
 }
 
 bool IsPressingStart()

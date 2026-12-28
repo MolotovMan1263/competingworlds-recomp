@@ -208,23 +208,21 @@ object QuickSave {
 }
 
 /** Older versions of the saves, which Core/HW/GCMemcard/GCMemcardDirectory.cpp keeps when the game saves. */
-data class SaveBackup(val file: File, val target: String, val replacedAt: Date, val save: SaveSlot) {
+data class SaveBackup(val file: File, val replacedAt: Date, val save: SaveSlot) {
     companion object {
-        private val pattern = Regex("""(.+)_(\d{8}-\d{6})\.gci""")
+        private val pattern = Regex(""".+_(\d{8}-\d{6})\.gci""")
         private fun format() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT)
 
         /** Newest first. */
         fun list(folder: File): List<SaveBackup> = folder.listFiles().orEmpty().mapNotNull { file ->
             val match = pattern.matchEntire(file.name) ?: return@mapNotNull null
             val save = runCatching { SaveReader.readOne(file) }.getOrNull() ?: return@mapNotNull null
-            SaveBackup(file, match.groupValues[1] + ".gci", format().parse(match.groupValues[2])!!, save)
+            SaveBackup(file, format().parse(match.groupValues[1])!!, save)
         }.sortedByDescending { it.replacedAt }
     }
 
     /** Puts this version back into its slot, and keeps the current one as a backup. Only while the game isn't running. */
     fun restore(card: File) {
-        // The slot's file may have another name by now, and the game only loads one for each slot.
-        val now = SaveTransfer.find(card, save.number) ?: File(card, target)
-        SaveTransfer.replace(file.readBytes(), now, file.parentFile!!)
+        SaveTransfer.replace(file.readBytes(), SaveTransfer.place(card, save.number), file.parentFile!!)
     }
 }

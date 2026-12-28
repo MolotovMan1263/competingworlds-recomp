@@ -5,7 +5,7 @@ Works on the bytes of a .gci file and never touches the disk. The app's SaveWeap
 import re
 import struct
 
-from .saves import HEADER
+HEADER = 0x40  # of a .gci file, before the save itself
 
 PEOPLE = "Lloyd", "Colette", "Genis", "Raine", "Sheena", "Zelos", "Presea", "Regal", "Kratos"
 

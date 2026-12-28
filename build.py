@@ -185,17 +185,19 @@ class Build:
             return
         self.work.mkdir(parents=True, exist_ok=True)
         git = ["git", "-c", "core.longpaths=true", "-c", "core.autocrlf=false"]
+        before = read_state(self.state_file)
         if not (self.source / ".git").exists():
+            before = {}
             run(["git", "init", "-q", self.source])
             for name, value in {"core.longpaths": "true", "core.autocrlf": "false"}.items():
                 run(["git", "-C", self.source, "config", name, value])
-        before = read_state(self.state_file)
-        if before.get("fetch") and run(["git", "-C", self.source, "rev-parse", "HEAD"], quiet=True).strip() == COMMIT:
+        if before.get("fetch"):
             self.set_aside()
-            for folder in REPOS.values():
-                run([*git, "-C", self.source / folder, "checkout", "-q", "-f", "HEAD"])
             for name in before.get("overlay", []):  # some may be gone from the new version
                 (self.dolphin / name).unlink(missing_ok=True)
+        if before.get("fetch") and run(["git", "-C", self.source, "rev-parse", "HEAD"], quiet=True).strip() == COMMIT:
+            for folder in REPOS.values():
+                run([*git, "-C", self.source / folder, "checkout", "-q", "-f", "HEAD"])
         else:
             say("Downloading the upstream source")
             run([*git, "-C", self.source, "fetch", "-q", "--depth", "1", UPSTREAM, COMMIT])
@@ -220,19 +222,19 @@ class Build:
         files = {self.dolphin / p.relative_to(HERE / "overlay") for p in (HERE / "overlay").rglob("*")}
         files |= {self.dolphin / name for name in read_state(self.state_file).get("overlay", [])}
         for name in REPOS.values():
-            changed = run(["git", "-C", self.source / name, "diff", "--ignore-submodules", "--name-only", "-z"], quiet=True)
+            changed = run(["git", "-C", self.source / name, "diff", "HEAD", "--ignore-submodules", "--name-only", "-z"], quiet=True)
             files |= {self.source / name / x for x in changed.split("\0") if x}
         for path in sorted(files):
             if path.is_file():
                 to = folder / path.relative_to(self.source)
                 to.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, to)
-        say(f"Our changes are newer than the source in the work folder. A copy of what it had is in {folder}")
+        say(f"The source in the work folder is from another version. A copy of the changed files in it is in {folder}")
 
     def save_changes(self):
         """For developers: writes changes made in the work folder back to patches/ and overlay/."""
         for name, folder in REPOS.items():
-            text = run(["git", "-C", self.source / folder, "-c", "core.autocrlf=false", "diff", "--ignore-submodules",
+            text = run(["git", "-C", self.source / folder, "-c", "core.autocrlf=false", "diff", "HEAD", "--ignore-submodules",
                         "--diff-filter=M"], quiet=True)
             (HERE / f"patches/{name}.patch").write_text(text, encoding="utf-8", newline="\n")
         for path in (HERE / "overlay").rglob("*"):
