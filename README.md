@@ -25,7 +25,7 @@ Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to
 - A save editor: weapons and the power of the Fell Arms, armor and accessories, items, Gald, Grade, affection, cooking, levels, techs, titles, mystic artes and EX Skills
 - Press Start to skip any movie, including the narration of a new game
 - Use an HD texture pack that you downloaded
-- Hear the Japanese voices in skits, which are silent in the USA version, if you also have a Japanese disc
+- Hear the Japanese voices in battles and in skits, which are silent in the USA version, if you also have a Japanese disc
 - On dual-screen Android devices: a live map, party and enemy HP on the lower screen
 
 On PC the settings are in the launcher, and you change them before you play. On Android they are also in the pause menu.
@@ -102,11 +102,13 @@ plays may use them too: **Auto ON/OFF** in the Tech menu decides that. Colette's
 party.
  Settings and saves are in `C:\tw\user`. Leave the disc 2 ISO where it is, the game reads it from there.
 
-## Japanese voices in skits
+## Japanese voices
 
 The USA version still plays a voice file for every line of a skit, but the files are silent. With a disc of the Japanese
 GameCube version (`GTOJAF`, disc 1 or 2, as ISO, CISO or RVZ), the game plays the voices from there. Choose it under
-**Discs > Japanese skits** on PC. On Android, put it into the folder with your other discs and turn on **Discs > Skits**.
+**Discs > Japanese disc** on PC. On Android, put it into the folder with your other discs. **Discs > Japanese voices** (Android:
+**Voices**) then switches between off, skits, and skits and battles. Battles include the party's attack cries, which the
+game loads only when it starts, so a quick save keeps the ones it was made with. Story scenes and movies stay in English.
 The disc is only read. Leave it where it is while you play.
 
 ## HD textures
@@ -178,7 +180,7 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
   with Visual Studio. On one PC, which also has developer tools installed.
 - **HD textures:** PandaVenom's pack (v0.96, 7,030 textures) in a story scene, a town, a battle and on the overworld, on one PC.
   It cost little or no speed there. On an AYN Thor, a town and the overworld ran at full speed without stutter.
-- **Japanese voices:** one skit, on both discs, with quick saves made in the middle of it, on one PC. Not yet on Android.
+- **Japanese voices:** two skits and a few battles, with quick saves made in the middle of them, on one PC. Not yet on Android.
 - **PC:** story scenes, towns, the overworld, battles, saving and the change to disc 2, in short sessions.
   Nobody has played it from start to finish yet.
 - **Android:** it builds, and the launcher passes its tests on a PC. It has been played on an AYN Odin 2 Portal and an AYN Thor (8 Gen 2), but not from start to finish.

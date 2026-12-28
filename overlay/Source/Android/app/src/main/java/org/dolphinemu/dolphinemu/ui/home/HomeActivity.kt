@@ -206,7 +206,11 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
                 disc2 = findDisc(1)?.getPath(),
                 otherRegionFound = games().any { it.getGameId().startsWith("GQS") && it.getGameId() != GAME_ID },
                 japaneseDisc = findJapanese()?.getPath(),
-                japaneseSkits = BooleanSetting.SYMPHONIA_JAPANESE_SKITS.boolean,
+                japaneseVoices = when {
+                    !BooleanSetting.SYMPHONIA_JAPANESE_SKITS.boolean -> 0
+                    !BooleanSetting.SYMPHONIA_JAPANESE_BATTLES.boolean -> 1
+                    else -> 2
+                },
                 saves = saves,
                 edit = edited?.let { save ->
                     val cooks = SaveWeapons.people.indices.count { SaveItems.mastered(save, it) == SaveItems.RECIPES }
@@ -474,9 +478,10 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
 
     override fun rescanDiscs() = whenReady { GameFileCacheManager.startRescan() }
 
-    override fun setJapaneseSkits(on: Boolean) = save {
+    override fun setJapaneseVoices(where: Int) = save {
         setJapaneseDisc()
-        BooleanSetting.SYMPHONIA_JAPANESE_SKITS.setBoolean(NativeConfig.LAYER_BASE, on)
+        BooleanSetting.SYMPHONIA_JAPANESE_SKITS.setBoolean(NativeConfig.LAYER_BASE, where >= 1)
+        BooleanSetting.SYMPHONIA_JAPANESE_BATTLES.setBoolean(NativeConfig.LAYER_BASE, where >= 2)
     }
 
     override fun setShowSpeed(shown: Boolean) = save {

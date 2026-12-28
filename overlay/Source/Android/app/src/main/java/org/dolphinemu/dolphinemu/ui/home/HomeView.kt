@@ -38,7 +38,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         fun setTouchButtons(shown: Boolean)
         fun chooseDiscFolder()
         fun rescanDiscs()
-        fun setJapaneseSkits(on: Boolean) = Unit
+        fun setJapaneseVoices(where: Int) = Unit
         fun setShowSpeed(shown: Boolean)
         fun setSkipIntro(skip: Boolean)
         fun setBackgroundShaders(on: Boolean)
@@ -484,20 +484,24 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         }
         row(list, "folder", "Choose folder") { actions.chooseDiscFolder() }
         row(list, "rescan", if (state.scanning) "Looking..." else "Look again") { actions.rescanDiscs() }
+        val places = listOf("Japanese", "Japanese in skits", "Japanese in skits and battles")
+        val now = state.japaneseVoices.coerceIn(places.indices)
         val voices = when {
-            state.japaneseDisc != null -> "Japanese voices"
+            state.japaneseDisc != null -> places[now]
             state.scanning -> "Looking..."
             else -> "No Japanese disc found"
         }
-        row(list, "skits", "Skits", voices, if (state.japaneseSkits) "On" else "Off") {
-            if (state.japaneseSkits || state.japaneseDisc != null) actions.setJapaneseSkits(!state.japaneseSkits)
+        row(list, "voices", "Voices", voices, if (now != 0) "On" else "Off") {
+            // Without the disc, they can only be turned off.
+            if (state.japaneseDisc != null) actions.setJapaneseVoices((now + 1) % places.size)
+            else if (now != 0) actions.setJapaneseVoices(0)
         }
         info(
             when {
                 state.otherRegionFound && state.disc1 == null ->
                     "Found Symphonia from another region. This version needs the USA discs."
                 state.japaneseDisc == null && !state.scanning ->
-                    "To hear voices in skits, put a disc of the Japanese version in the same folder."
+                    "For Japanese voices in skits and battles, put a disc of the Japanese version in the same folder."
                 else -> "Keep all discs in one folder. The game changes discs by itself."
             }
         )

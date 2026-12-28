@@ -13,7 +13,7 @@ class DiscError(Exception):
 
 
 def check_japanese(path):
-    """Checks the Japanese disc for the voices of skits. Either of the two works, and the runtime reads compressed ones too."""
+    """Checks the Japanese disc for its voices. Either of the two works, and the runtime reads compressed ones too."""
     with open(path, "rb") as file:
         kind = file.read(4)
         # Where the first bytes of the disc are in each kind of file

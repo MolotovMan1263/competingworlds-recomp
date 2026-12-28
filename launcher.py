@@ -221,10 +221,10 @@ class Launcher:
         else:
             rows.append(Row("Build the game", act=self.start_build, hint="Done once. " + ("It takes 4 minutes or more, and 2 GB on this drive." if KIT else
                                                         "It takes a long time and about 10 GB on this drive.")))
-        on, disc = self.settings.switch("SymphoniaJapaneseSkits", False), self.japanese_disc
+        disc = self.japanese_disc
         gone = bool(disc) and not Path(disc).exists()
-        rows.append(Row("Japanese skits", "On" if on else "Off", self.switch_skits,
-                        "Voices for the skits, which are silent in this version. Needs a disc of the Japanese version."))
+        rows.append(Row("Japanese voices", self.VOICES[self.voices], self.switch_voices,
+                        "In skits, which are silent in this version, or also in battles. Needs a disc of the Japanese version."))
         rows.append(Row("Japanese disc", "The file is gone" if gone else Path(disc).name if disc else "Not chosen", self.choose_japanese,
                         "Disc 1 or 2 of the Japanese GameCube version. It is only read, never changed.", "red" if gone else "teal"))
         return "Discs", rows
@@ -657,12 +657,24 @@ class Launcher:
     def japanese_disc(self):
         return self.settings.core.get("Core", "SymphoniaJapaneseDisc")
 
-    def switch_skits(self):
-        on = self.settings.switch("SymphoniaJapaneseSkits", False)
+    VOICES = ["Off", "Skits", "Skits and battles"]
+
+    @property
+    def voices(self):
+        s = self.settings
+        return 0 if not s.switch("SymphoniaJapaneseSkits", False) else 1 + s.switch("SymphoniaJapaneseBattles", False)
+
+    def set_voices(self, where):
+        self.settings.set_switch("SymphoniaJapaneseSkits", where >= 1)
+        self.settings.set_switch("SymphoniaJapaneseBattles", where >= 2)
+
+    def switch_voices(self):
         if self.game:
             self.message = "Close the game first. It would overwrite your changes."
-        elif on or (self.japanese_disc and Path(self.japanese_disc).exists()):
-            self.settings.set_switch("SymphoniaJapaneseSkits", not on)
+        elif self.japanese_disc and Path(self.japanese_disc).exists():
+            self.set_voices((self.voices + 1) % len(self.VOICES))
+        elif self.voices:
+            self.set_voices(0)
         else:
             self.choose_japanese()
 
@@ -682,8 +694,8 @@ class Launcher:
             self.message = str(problem)
             return
         self.settings.core.set("Core", "SymphoniaJapaneseDisc", str(Path(path).resolve()))
-        self.settings.set_switch("SymphoniaJapaneseSkits", True)
-        self.message = "Ready. Skits have voices the next time you play."
+        self.set_voices(max(self.voices, 1))
+        self.message = "Ready. You hear the voices the next time you play."
 
     def choose(self, number):
         if self.build:
@@ -1107,6 +1119,9 @@ class Launcher:
             ends = self.look.button(x + wide * 0.44, y, row.pad, symbols) if row.pad else 0
             if row.value:
                 end = wide - (62 if row.pad else 80)
+                poster = self.look.poster if self.page == "discs" else None
+                if poster and y + 24 > bottom - 20 - poster.height():
+                    end -= poster.width() + 20
                 start = ends - x if row.pad else self.look.width(row.label)
                 room = end - start - (12 if row.pad else 30)
                 self.look.text(x + end, y, self.look.shortened(row.value, room), row.ink, right=True)
@@ -1119,8 +1134,8 @@ class Launcher:
             if self.look.poster:
                 self.canvas.create_image(right - 34, bottom - 20, image=self.look.poster, anchor="se")
             if self.build:
-                self.look.text(left + 46, 300, f"{self.step}...", "gold")
-                self.look.bar(left + 46, 340, right - 300, self.share)
+                self.look.text(left + 46, 400, f"{self.step}...", "gold")
+                self.look.bar(left + 46, 440, right - 300, self.share)
         self.look.window(left, 618, right, 702)
         self.look.text(left + 30, 660, hint, ink, room=right - left - 60)
 

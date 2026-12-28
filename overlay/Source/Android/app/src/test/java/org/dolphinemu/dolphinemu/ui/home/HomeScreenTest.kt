@@ -43,7 +43,7 @@ class HomeScreenTest {
         override fun setTouchButtons(shown: Boolean) { calls += "touch$shown" }
         override fun chooseDiscFolder() { calls += "folder" }
         override fun rescanDiscs() { calls += "rescan" }
-        override fun setJapaneseSkits(on: Boolean) { calls += "skits $on" }
+        override fun setJapaneseVoices(where: Int) { calls += "voices $where" }
         override fun setShowSpeed(shown: Boolean) { calls += "speed$shown" }
         override fun setSkipIntro(skip: Boolean) { calls += "intro$skip" }
         override fun setBackgroundShaders(on: Boolean) { calls += "shaders$on" }
@@ -964,27 +964,30 @@ class HomeScreenTest {
     }
 
     @Test
-    fun japaneseSkitsNeedTheDisc() {
+    fun japaneseVoicesNeedTheDisc() {
         val view = home(ready)
         view.show(HomeSection.DISCS)
         layOut(view)
-        fun press() = view.findViewWithTag<View>("skits").performClick()
-        shoot(view, "5-discs-skits-missing")
+        fun press() = view.findViewWithTag<View>("voices").performClick()
+        shoot(view, "5-discs-voices-missing")
         press()
         assertTrue(calls.isEmpty())
         val found = ready.copy(japaneseDisc = "/sdcard/Symphonia/Tales of Symphonia (Japan) (Disc 1).ciso")
         view.render(found)
         layOut(view)
         press()
-        view.render(found.copy(japaneseSkits = true))
+        view.render(found.copy(japaneseVoices = 1))
         layOut(view)
-        shoot(view, "5-discs-skits-on")
+        press()
+        view.render(found.copy(japaneseVoices = 2))
+        layOut(view)
+        shoot(view, "5-discs-voices-on")
         press()
         // Without the disc, it can still be turned off.
-        view.render(ready.copy(japaneseSkits = true))
+        view.render(ready.copy(japaneseVoices = 2))
         layOut(view)
         press()
-        assertEquals(listOf("skits true", "skits false", "skits false"), calls)
+        assertEquals(listOf("voices 1", "voices 2", "voices 0", "voices 0"), calls)
     }
 
     @Test
