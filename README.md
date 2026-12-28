@@ -180,7 +180,7 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
   with Visual Studio. On one PC, which also has developer tools installed.
 - **HD textures:** PandaVenom's pack (v0.96, 7,030 textures) in a story scene, a town, a battle and on the overworld, on one PC.
   It cost little or no speed there. On an AYN Thor, a town and the overworld ran at full speed without stutter.
-- **Japanese voices:** two skits and a few battles, with quick saves made in the middle of them, on one PC. Not yet on Android.
+- **Japanese voices:** two skits and a few battles, with quick saves made in the middle of them, on one PC, and a short session on an AYN Thor.
 - **PC:** story scenes, towns, the overworld, battles, saving and the change to disc 2, in short sessions.
   Nobody has played it from start to finish yet.
 - **Android:** it builds, and the launcher passes its tests on a PC. It has been played on an AYN Odin 2 Portal and an AYN Thor (8 Gen 2), but not from start to finish.
