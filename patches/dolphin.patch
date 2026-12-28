@@ -428,7 +428,7 @@ index 8a1d8ad..7647277 100644
          val builder = MaterialAlertDialogBuilder(this)
              .setTitle(R.string.emulation_latching_controls)
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
-index 8edd5bd..050a5ed 100644
+index 8edd5bd..433f42a 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
 +++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
 @@ -95,7 +95,7 @@ enum class BooleanSetting(
@@ -440,7 +440,7 @@ index 8edd5bd..050a5ed 100644
      MAIN_OVERCLOCK_ENABLE(
          Settings.FILE_DOLPHIN,
          Settings.SECTION_INI_CORE,
-@@ -120,11 +120,41 @@ enum class BooleanSetting(
+@@ -120,11 +120,47 @@ enum class BooleanSetting(
          "EnableCustomRTC",
          false
      ),
@@ -468,6 +468,12 @@ index 8edd5bd..050a5ed 100644
 +        "SymphoniaSkipIntro",
 +        true
 +    ),
++    SYMPHONIA_JAPANESE_SKITS(
++        Settings.FILE_DOLPHIN,
++        Settings.SECTION_INI_CORE,
++        "SymphoniaJapaneseSkits",
++        false
++    ),
 +    SYMPHONIA_WIDESCREEN(
 +        Settings.FILE_DOLPHIN,
 +        Settings.SECTION_INI_CORE,
@@ -483,7 +489,7 @@ index 8edd5bd..050a5ed 100644
      ),
      MAIN_ALLOW_SD_WRITES(
          Settings.FILE_DOLPHIN,
-@@ -162,7 +192,7 @@ enum class BooleanSetting(
+@@ -162,7 +198,7 @@ enum class BooleanSetting(
          Settings.FILE_DOLPHIN,
          Settings.SECTION_INI_INTERFACE,
          "OnScreenDisplayMessages",
@@ -521,15 +527,16 @@ index 1802357..1a0a3f4 100644
      GFX_ENHANCE_FORCE_TEXTURE_FILTERING(
          Settings.FILE_GFX,
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/StringSetting.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/StringSetting.kt
-index 512a33d..170a060 100644
+index 512a33d..63cfa21 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/StringSetting.kt
 +++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/StringSetting.kt
-@@ -47,6 +47,8 @@ enum class StringSetting(
+@@ -47,6 +47,9 @@ enum class StringSetting(
          "GFXBackend",
          NativeLibrary.GetDefaultGraphicsBackendConfigName()
      ),
 +    SYMPHONIA_TEXTURES(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "SymphoniaTextures", ""),
 +    SYMPHONIA_BUTTONS(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "SymphoniaButtons", ""),
++    SYMPHONIA_JAPANESE_DISC(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "SymphoniaJapaneseDisc", ""),
      MAIN_DUMP_PATH(Settings.FILE_DOLPHIN, Settings.SECTION_INI_GENERAL, "DumpPath", ""),
      MAIN_LOAD_PATH(Settings.FILE_DOLPHIN, Settings.SECTION_INI_GENERAL, "LoadPath", ""),
      MAIN_RESOURCEPACK_PATH(
@@ -1003,15 +1010,17 @@ index 807dca3..2552bd2 100644
    SymbolDB.h
    Thread.cpp
 diff --git a/Source/Core/Core/CMakeLists.txt b/Source/Core/Core/CMakeLists.txt
-index f30654c..d75f90e 100644
+index f30654c..8e0938a 100644
 --- a/Source/Core/Core/CMakeLists.txt
 +++ b/Source/Core/Core/CMakeLists.txt
-@@ -556,6 +556,8 @@ add_library(core
+@@ -556,6 +556,10 @@ add_library(core
    NetPlay/NetworkCaptureLogger.cpp
    NetPlay/NetworkCaptureLogger.h
    Cheats/PatchEngine.cpp
 +  Symphonia.cpp
 +  Symphonia.h
++  SymphoniaVoices.cpp
++  SymphoniaVoices.h
    Cheats/PatchEngine.h
    PowerPC/BreakPoints.cpp
    PowerPC/BreakPoints.h
@@ -1101,10 +1110,10 @@ index cddac14..1cdea45 100644
  const Info<bool> MAIN_SKIP_NKIT_WARNING{{System::Main, "Interface", "SkipNKitWarning"}, false};
  const Info<bool> MAIN_CONFIRM_ON_STOP{{System::Main, "Interface", "ConfirmStop"}, true};
 diff --git a/Source/Core/Core/Config/StaticRecompSettings.cpp b/Source/Core/Core/Config/StaticRecompSettings.cpp
-index 653deac..8f311dd 100644
+index 653deac..5746c7c 100644
 --- a/Source/Core/Core/Config/StaticRecompSettings.cpp
 +++ b/Source/Core/Core/Config/StaticRecompSettings.cpp
-@@ -8,4 +8,13 @@ const Info<bool> MAIN_STATICRECOMP_MODULE{{System::Main, "Core", "StaticRecompMo
+@@ -8,4 +8,15 @@ const Info<bool> MAIN_STATICRECOMP_MODULE{{System::Main, "Core", "StaticRecompMo
  const Info<u32> MAIN_STATICRECOMP_IDLE_PC{{System::Main, "Core", "StaticRecompIdlePC"}, 0};
  const Info<std::string> MAIN_STATICRECOMP_FALLBACK_RANGES{
      {System::Main, "Core", "StaticRecompFallbackRanges"}, ""};
@@ -1116,13 +1125,15 @@ index 653deac..8f311dd 100644
 +const Info<bool> SYMPHONIA_BLUR{{System::Main, "Core", "SymphoniaBlur"}, true};
 +const Info<bool> SYMPHONIA_SKIP_INTRO{{System::Main, "Core", "SymphoniaSkipIntro"}, true};
 +const Info<int> SYMPHONIA_CHEATS{{System::Main, "Core", "SymphoniaCheats"}, 0};
++const Info<bool> SYMPHONIA_JAPANESE_SKITS{{System::Main, "Core", "SymphoniaJapaneseSkits"}, false};
++const Info<std::string> SYMPHONIA_JAPANESE_DISC{{System::Main, "Core", "SymphoniaJapaneseDisc"}, ""};
 +const Info<int> SYMPHONIA_BONUSES{{System::Main, "Core", "SymphoniaBonuses"}, -1};
  }  // namespace Config
 diff --git a/Source/Core/Core/Config/StaticRecompSettings.h b/Source/Core/Core/Config/StaticRecompSettings.h
-index fbfccca..999b40d 100644
+index fbfccca..3440a0a 100644
 --- a/Source/Core/Core/Config/StaticRecompSettings.h
 +++ b/Source/Core/Core/Config/StaticRecompSettings.h
-@@ -8,4 +8,19 @@ namespace Config
+@@ -8,4 +8,22 @@ namespace Config
  extern const Info<bool> MAIN_STATICRECOMP_MODULE;
  extern const Info<u32> MAIN_STATICRECOMP_IDLE_PC;
  extern const Info<std::string> MAIN_STATICRECOMP_FALLBACK_RANGES;
@@ -1139,6 +1150,9 @@ index fbfccca..999b40d 100644
 +extern const Info<bool> SYMPHONIA_BLUR;
 +extern const Info<bool> SYMPHONIA_SKIP_INTRO;
 +extern const Info<int> SYMPHONIA_CHEATS;
++// Plays the voices of skits, which only the Japanese version has, from one of its discs.
++extern const Info<bool> SYMPHONIA_JAPANESE_SKITS;
++extern const Info<std::string> SYMPHONIA_JAPANESE_DISC;
 +// Grade Shop bonuses to use in every game, or -1 to leave what the save has. For the PC launcher.
 +extern const Info<int> SYMPHONIA_BONUSES;
  }  // namespace Config
@@ -1208,6 +1222,27 @@ index 1cd5905..2e3718b 100644
    bool m_state_paused_and_locked = false;
    bool m_state_system_request_stepping = false;
    bool m_state_cpu_step_instruction = false;
+diff --git a/Source/Core/Core/HW/DVD/DVDInterface.cpp b/Source/Core/Core/HW/DVD/DVDInterface.cpp
+index ffdae33..9fc7fda 100644
+--- a/Source/Core/Core/HW/DVD/DVDInterface.cpp
++++ b/Source/Core/Core/HW/DVD/DVDInterface.cpp
+@@ -38,6 +38,7 @@
+ #include "Core/IOS/DI/DI.h"
+ #include "Core/IOS/IOS.h"
+ #include "Core/Movie.h"
++#include "Core/SymphoniaVoices.h"
+ #include "Core/System.h"
+ 
+ #include "DiscIO/Blob.h"
+@@ -450,7 +451,7 @@ bool DVDInterface::ExecuteReadCommand(u64 dvd_offset, u32 output_address, u32 dv
+   // regular DVD but just before the end of a DVD-R, displaying "Error #001" and failing to boot
+   // if the read succeeds, so it's critical that we set the correct error code for such reads.
+   // See https://wiibrew.org/wiki//dev/di#0x8D_DVDLowUnencryptedRead for details on Error #001.
+-  if (dvd_offset + dvd_length > m_disc_end_offset)
++  if (dvd_offset + dvd_length > m_disc_end_offset && !SymphoniaVoices::Owns(dvd_offset))
+   {
+     SetDriveError(DriveError::BlockOOB);
+     *interrupt_type = DIInterruptType::DEINT;
 diff --git a/Source/Core/Core/HW/DVD/DVDInterface.h b/Source/Core/Core/HW/DVD/DVDInterface.h
 index 2e3c562..11f5aca 100644
 --- a/Source/Core/Core/HW/DVD/DVDInterface.h
@@ -1252,7 +1287,7 @@ index 3f613a0..071c96d 100644
  {
    const u32 old_value = m_DICVR.CVR;
 diff --git a/Source/Core/Core/HW/DVD/DVDThread.cpp b/Source/Core/Core/HW/DVD/DVDThread.cpp
-index c11d0da..b475f68 100644
+index c11d0da..e607cc4 100644
 --- a/Source/Core/Core/HW/DVD/DVDThread.cpp
 +++ b/Source/Core/Core/HW/DVD/DVDThread.cpp
 @@ -3,6 +3,8 @@
@@ -1273,15 +1308,16 @@ index c11d0da..b475f68 100644
  #include "Common/Timer.h"
  
  #include "Core/Config/ConfigManager.h"
-@@ -24,6 +28,7 @@
+@@ -24,6 +28,8 @@
  #include "Core/HW/Memmap.h"
  #include "Core/HW/SystemTimers.h"
  #include "Core/IOS/ES/Formats.h"
 +#include "Core/Symphonia.h"
++#include "Core/SymphoniaVoices.h"
  #include "Core/System.h"
  
  #include "DiscIO/Enums.h"
-@@ -31,6 +36,23 @@
+@@ -31,6 +37,23 @@
  
  namespace DVD
  {
@@ -1305,7 +1341,7 @@ index c11d0da..b475f68 100644
  DVDThread::DVDThread(Core::System& system) : m_system(system)
  {
  }
-@@ -55,6 +77,7 @@ void DVDThread::Stop()
+@@ -55,6 +78,7 @@ void DVDThread::Stop()
  
    m_result_queue.Clear();
    m_result_map.clear();
@@ -1313,7 +1349,7 @@ index c11d0da..b475f68 100644
  
    m_disc.reset();
  }
-@@ -83,10 +106,10 @@ void DVDThread::DoState(PointerWrap& p)
+@@ -83,10 +107,10 @@ void DVDThread::DoState(PointerWrap& p)
    p.Do(had_disc);
    if (had_disc != HasDisc())
    {
@@ -1327,16 +1363,19 @@ index c11d0da..b475f68 100644
    }
  
    // TODO: Savestates can be smaller if the buffers of results aren't saved,
-@@ -104,6 +127,8 @@ void DVDThread::SetDisc(std::unique_ptr<DiscIO::Volume> disc)
+@@ -104,6 +128,11 @@ void DVDThread::SetDisc(std::unique_ptr<DiscIO::Volume> disc)
  {
    WaitUntilIdle();
    m_disc = std::move(disc);
 +  if (m_disc)
++  {
 +    Symphonia::SetDisc(m_disc->GetDiscNumber().value_or(0));
++    SymphoniaVoices::SetDisc(*m_disc);
++  }
  }
  
  bool DVDThread::HasDisc() const
-@@ -211,6 +236,9 @@ void DVDThread::StartReadInternal(bool copy_to_ram, u32 output_address, u64 dvd_
+@@ -211,6 +240,9 @@ void DVDThread::StartReadInternal(bool copy_to_ram, u32 output_address, u64 dvd_
    u64 id = m_next_id++;
    request.id = id;
  
@@ -1346,7 +1385,7 @@ index c11d0da..b475f68 100644
    request.time_started_ticks = core_timing.GetTicks();
    request.realtime_started_us = Common::Timer::NowUs();
  
-@@ -223,6 +251,22 @@ void DVDThread::GlobalFinishRead(Core::System& system, u64 id, s64 cycles_late)
+@@ -223,6 +255,22 @@ void DVDThread::GlobalFinishRead(Core::System& system, u64 id, s64 cycles_late)
    system.GetDVDThread().FinishRead(id, cycles_late);
  }
  
@@ -1369,7 +1408,7 @@ index c11d0da..b475f68 100644
  void DVDThread::FinishRead(u64 id, s64 cycles_late)
  {
    // We can't simply pop result_queue and always get the ReadResult
-@@ -236,6 +280,19 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
+@@ -236,6 +284,19 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
    // When this function is called again later, it will check the map for
    // the wanted ReadResult before it starts searching through the queue.
    ReadResult result;
@@ -1389,7 +1428,7 @@ index c11d0da..b475f68 100644
    auto it = m_result_map.find(id);
    if (it != m_result_map.end())
    {
-@@ -244,6 +301,7 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
+@@ -244,6 +305,7 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
    }
    else
    {
@@ -1397,7 +1436,7 @@ index c11d0da..b475f68 100644
      while (true)
      {
        m_result_queue.WaitForData();
-@@ -257,6 +315,9 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
+@@ -257,6 +319,9 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
    // We have now obtained the right ReadResult.
  
    const ReadRequest& request = result.first;
@@ -1407,7 +1446,7 @@ index c11d0da..b475f68 100644
    const std::vector<u8>& buffer = result.second;
  
    DEBUG_LOG_FMT(DVDINTERFACE,
-@@ -269,6 +330,8 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
+@@ -269,6 +334,8 @@ void DVDThread::FinishRead(u64 id, s64 cycles_late)
                      (m_system.GetSystemTimers().GetTicksPerSecond() / 1000000));
  
    auto& dvd_interface = m_system.GetDVDInterface();
@@ -1416,9 +1455,16 @@ index c11d0da..b475f68 100644
    DVD::DIInterruptType interrupt;
    if (buffer.size() != request.length)
    {
-@@ -300,6 +363,8 @@ void DVDThread::ProcessReadRequest(ReadRequest&& request)
+@@ -298,8 +365,14 @@ void DVDThread::ProcessReadRequest(ReadRequest&& request)
+   m_file_logger.Log(*m_disc, request.partition, request.dvd_offset);
+ 
    std::vector<u8> buffer(request.length);
-   if (!m_disc->Read(request.dvd_offset, request.length, buffer.data(), request.partition))
+-  if (!m_disc->Read(request.dvd_offset, request.length, buffer.data(), request.partition))
++  const bool done =
++      SymphoniaVoices::Owns(request.dvd_offset) ?
++          SymphoniaVoices::Read(request.dvd_offset, request.length, buffer.data()) :
++          m_disc->Read(request.dvd_offset, request.length, buffer.data(), request.partition);
++  if (!done)
      buffer.resize(0);
 +  if (TestDelay() != 0)
 +    Common::SleepCurrentThread(TestDelay());

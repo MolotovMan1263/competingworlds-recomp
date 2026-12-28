@@ -38,6 +38,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         fun setTouchButtons(shown: Boolean)
         fun chooseDiscFolder()
         fun rescanDiscs()
+        fun setJapaneseSkits(on: Boolean) = Unit
         fun setShowSpeed(shown: Boolean)
         fun setSkipIntro(skip: Boolean)
         fun setBackgroundShaders(on: Boolean)
@@ -483,11 +484,21 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         }
         row(list, "folder", "Choose folder") { actions.chooseDiscFolder() }
         row(list, "rescan", if (state.scanning) "Looking..." else "Look again") { actions.rescanDiscs() }
+        val voices = when {
+            state.japaneseDisc != null -> "Japanese voices"
+            state.scanning -> "Looking..."
+            else -> "No Japanese disc found"
+        }
+        row(list, "skits", "Skits", voices, if (state.japaneseSkits) "On" else "Off") {
+            if (state.japaneseSkits || state.japaneseDisc != null) actions.setJapaneseSkits(!state.japaneseSkits)
+        }
         info(
-            if (state.otherRegionFound && state.disc1 == null) {
-                "Found Symphonia from another region. This version needs the USA discs."
-            } else {
-                "Keep both discs in one folder. The game changes discs by itself."
+            when {
+                state.otherRegionFound && state.disc1 == null ->
+                    "Found Symphonia from another region. This version needs the USA discs."
+                state.japaneseDisc == null && !state.scanning ->
+                    "To hear voices in skits, put a disc of the Japanese version in the same folder."
+                else -> "Keep all discs in one folder. The game changes discs by itself."
             }
         )
     }

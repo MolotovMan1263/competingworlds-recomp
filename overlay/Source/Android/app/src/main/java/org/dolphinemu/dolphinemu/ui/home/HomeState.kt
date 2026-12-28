@@ -50,6 +50,9 @@ data class HomeState(
     val disc1: String? = null,
     val disc2: String? = null,
     val otherRegionFound: Boolean = false,
+    /** A disc of the Japanese version, which has voices for the skits. */
+    val japaneseDisc: String? = null,
+    val japaneseSkits: Boolean = false,
     val saves: List<SaveSlot> = emptyList(),
     val edit: EditState? = null,
     val weapons: WeaponState? = null,

@@ -32,6 +32,7 @@
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/PowerPC/StaticRecomp/StaticRecompABI.h"
 #include "Core/State.h"
+#include "Core/SymphoniaVoices.h"
 #include "Core/System.h"
 
 namespace Symphonia
@@ -459,6 +460,7 @@ void ApplyFrame(const Core::CPUThreadGuard& guard)
   if (MMU::HostRead<u16>(guard, GAME_MODE) == MODE_INTRO)
     MMU::HostWrite<u8>(guard, 1, MOVIE_CAN_SKIP);
   ApplyCheats(guard, battle_loaded);
+  SymphoniaVoices::ApplyFrame(guard);
   static u32 s_frame = 0;
   if (++s_frame % 8 != 0)
     return;

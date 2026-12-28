@@ -43,6 +43,7 @@ class HomeScreenTest {
         override fun setTouchButtons(shown: Boolean) { calls += "touch$shown" }
         override fun chooseDiscFolder() { calls += "folder" }
         override fun rescanDiscs() { calls += "rescan" }
+        override fun setJapaneseSkits(on: Boolean) { calls += "skits $on" }
         override fun setShowSpeed(shown: Boolean) { calls += "speed$shown" }
         override fun setSkipIntro(skip: Boolean) { calls += "intro$skip" }
         override fun setBackgroundShaders(on: Boolean) { calls += "shaders$on" }
@@ -960,6 +961,30 @@ class HomeScreenTest {
         view.findFocus().performClick()
         assertEquals(HomeSection.DISCS, view.open)
         assertTrue(calls.isEmpty())
+    }
+
+    @Test
+    fun japaneseSkitsNeedTheDisc() {
+        val view = home(ready)
+        view.show(HomeSection.DISCS)
+        layOut(view)
+        fun press() = view.findViewWithTag<View>("skits").performClick()
+        shoot(view, "5-discs-skits-missing")
+        press()
+        assertTrue(calls.isEmpty())
+        val found = ready.copy(japaneseDisc = "/sdcard/Symphonia/Tales of Symphonia (Japan) (Disc 1).ciso")
+        view.render(found)
+        layOut(view)
+        press()
+        view.render(found.copy(japaneseSkits = true))
+        layOut(view)
+        shoot(view, "5-discs-skits-on")
+        press()
+        // Without the disc, it can still be turned off.
+        view.render(ready.copy(japaneseSkits = true))
+        layOut(view)
+        press()
+        assertEquals(listOf("skits true", "skits false", "skits false"), calls)
     }
 
     @Test

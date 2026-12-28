@@ -19,7 +19,7 @@ from typing import Callable
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from recomp import KIT, VERSION, default_work, glyphs, hdpack, items, look, read_state, saves, settings, weapons, write_state  # noqa: E402
-from recomp.disc import Disc, DiscError  # noqa: E402
+from recomp.disc import Disc, DiscError, check_japanese  # noqa: E402
 from recomp.gamepad import Gamepad  # noqa: E402
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -221,6 +221,12 @@ class Launcher:
         else:
             rows.append(Row("Build the game", act=self.start_build, hint="Done once. " + ("It takes 4 minutes or more, and 2 GB on this drive." if KIT else
                                                         "It takes a long time and about 10 GB on this drive.")))
+        on, disc = self.settings.switch("SymphoniaJapaneseSkits", False), self.japanese_disc
+        gone = bool(disc) and not Path(disc).exists()
+        rows.append(Row("Japanese skits", "On" if on else "Off", self.switch_skits,
+                        "Voices for the skits, which are silent in this version. Needs a disc of the Japanese version."))
+        rows.append(Row("Japanese disc", "The file is gone" if gone else Path(disc).name if disc else "Not chosen", self.choose_japanese,
+                        "Disc 1 or 2 of the Japanese GameCube version. It is only read, never changed.", "red" if gone else "teal"))
         return "Discs", rows
 
     def page_display(self):
@@ -646,6 +652,38 @@ class Launcher:
         else:
             self.attempt(row.act, None)
         self.draw()
+
+    @property
+    def japanese_disc(self):
+        return self.settings.core.get("Core", "SymphoniaJapaneseDisc")
+
+    def switch_skits(self):
+        on = self.settings.switch("SymphoniaJapaneseSkits", False)
+        if self.game:
+            self.message = "Close the game first. It would overwrite your changes."
+        elif on or (self.japanese_disc and Path(self.japanese_disc).exists()):
+            self.settings.set_switch("SymphoniaJapaneseSkits", not on)
+        else:
+            self.choose_japanese()
+
+    def choose_japanese(self):
+        if self.game:
+            self.message = "Close the game first. It would overwrite your changes."
+            return
+        path = filedialog.askopenfilename(parent=self.root, title="Choose a disc of the Japanese version",
+                                          filetypes=[("GameCube disc", "*.iso *.gcm *.ciso *.rvz *.wia"), ("All files", "*")])
+        if path:
+            self.take_japanese(path)
+
+    def take_japanese(self, path):
+        try:
+            check_japanese(path)
+        except (DiscError, OSError) as problem:
+            self.message = str(problem)
+            return
+        self.settings.core.set("Core", "SymphoniaJapaneseDisc", str(Path(path).resolve()))
+        self.settings.set_switch("SymphoniaJapaneseSkits", True)
+        self.message = "Ready. Skits have voices the next time you play."
 
     def choose(self, number):
         if self.build:

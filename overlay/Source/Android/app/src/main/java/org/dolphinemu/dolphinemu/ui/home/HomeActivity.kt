@@ -205,6 +205,8 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
                 disc1 = findDisc(0)?.getPath(),
                 disc2 = findDisc(1)?.getPath(),
                 otherRegionFound = games().any { it.getGameId().startsWith("GQS") && it.getGameId() != GAME_ID },
+                japaneseDisc = findJapanese()?.getPath(),
+                japaneseSkits = BooleanSetting.SYMPHONIA_JAPANESE_SKITS.boolean,
                 saves = saves,
                 edit = edited?.let { save ->
                     val cooks = SaveWeapons.people.indices.count { SaveItems.mastered(save, it) == SaveItems.RECIPES }
@@ -239,6 +241,14 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
 
     private fun findDisc(number: Int): GameFile? =
         games().firstOrNull { it.getGameId() == GAME_ID && it.getDiscNumber() == number }
+
+    private fun findJapanese(): GameFile? =
+        games().filter { it.getGameId() == JAPANESE_ID }.minByOrNull { it.getDiscNumber() }
+
+    /** Tells the runtime where the disc is now. It keeps the old place while the discs are still being looked for. */
+    private fun setJapaneseDisc() {
+        findJapanese()?.let { StringSetting.SYMPHONIA_JAPANESE_DISC.setString(NativeConfig.LAYER_BASE, it.getPath()) }
+    }
 
     private fun readMapping(): Map<PadControl, String> {
         val pad = EmulatedController.getGcPad(0)
@@ -281,6 +291,7 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
         if (!NativeLibrary.IsRunning()) {
             val shown = if (Symbols.inGame(this)) Symbols.shown(this).forGame(readMapping()) else ""
             StringSetting.SYMPHONIA_BUTTONS.setString(NativeConfig.LAYER_BASE, shown)
+            setJapaneseDisc()
             NativeConfig.save(NativeConfig.LAYER_BASE)
         }
         EmulationActivity.launch(this, discs.toTypedArray(), false)
@@ -462,6 +473,11 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
     override fun chooseDiscFolder() = whenReady { presenter.launchFileListActivity() }
 
     override fun rescanDiscs() = whenReady { GameFileCacheManager.startRescan() }
+
+    override fun setJapaneseSkits(on: Boolean) = save {
+        setJapaneseDisc()
+        BooleanSetting.SYMPHONIA_JAPANESE_SKITS.setBoolean(NativeConfig.LAYER_BASE, on)
+    }
 
     override fun setShowSpeed(shown: Boolean) = save {
         BooleanSetting.GFX_SHOW_SPEED.setBoolean(NativeConfig.LAYER_BASE, shown)
@@ -923,6 +939,7 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
         private const val GAME_ID = "GQSEAF"
         private const val KEY_SECTION = "section"
         private const val KEY_SLOT = "slot"
+        private const val JAPANESE_ID = "GTOJAF"
         private const val KEY_TEXTURES = "symphonia_texture_count"
         private const val KEY_SET_UP = "symphonia_home_set_up"
     }
