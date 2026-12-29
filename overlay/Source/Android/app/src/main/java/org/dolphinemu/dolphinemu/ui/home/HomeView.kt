@@ -484,24 +484,29 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         }
         row(list, "folder", "Choose folder") { actions.chooseDiscFolder() }
         row(list, "rescan", if (state.scanning) "Looking..." else "Look again") { actions.rescanDiscs() }
-        val places = listOf("Japanese", "Japanese in skits", "Japanese in skits and battles")
+        val places = listOf("Japanese", "Japanese in skits", "Japanese in skits and battles",
+            "Japanese in skits, battles and story")
         val now = state.japaneseVoices.coerceIn(places.indices)
         val voices = when {
-            state.japaneseDisc != null -> places[now]
+            state.japaneseDiscs.isNotEmpty() -> places[now]
             state.scanning -> "Looking..."
             else -> "No Japanese disc found"
         }
         row(list, "voices", "Voices", voices, if (now != 0) "On" else "Off") {
             // Without the disc, they can only be turned off.
-            if (state.japaneseDisc != null) actions.setJapaneseVoices((now + 1) % places.size)
+            if (state.japaneseDiscs.isNotEmpty()) actions.setJapaneseVoices((now + 1) % places.size)
             else if (now != 0) actions.setJapaneseVoices(0)
         }
         info(
             when {
                 state.otherRegionFound && state.disc1 == null ->
                     "Found Symphonia from another region. This version needs the USA discs."
-                state.japaneseDisc == null && !state.scanning ->
-                    "For Japanese voices in skits and battles, put a disc of the Japanese version in the same folder."
+                state.japaneseDiscs.isEmpty() && !state.scanning ->
+                    "For Japanese voices, put the discs of the Japanese version in the same folder. One is enough for skits and battles."
+                now == places.lastIndex && state.japaneseDiscs.size == 1 -> {
+                    val missing = 3 - state.japaneseDiscs.keys.first()
+                    "Story scenes on disc $missing stay English until Japanese disc $missing is in the folder too."
+                }
                 else -> "Keep all discs in one folder. The game changes discs by itself."
             }
         )

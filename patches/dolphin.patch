@@ -428,7 +428,7 @@ index 8a1d8ad..7647277 100644
          val builder = MaterialAlertDialogBuilder(this)
              .setTitle(R.string.emulation_latching_controls)
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
-index 8edd5bd..785aaea 100644
+index 8edd5bd..c077329 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
 +++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/BooleanSetting.kt
 @@ -95,7 +95,7 @@ enum class BooleanSetting(
@@ -440,7 +440,7 @@ index 8edd5bd..785aaea 100644
      MAIN_OVERCLOCK_ENABLE(
          Settings.FILE_DOLPHIN,
          Settings.SECTION_INI_CORE,
-@@ -120,11 +120,53 @@ enum class BooleanSetting(
+@@ -120,11 +120,59 @@ enum class BooleanSetting(
          "EnableCustomRTC",
          false
      ),
@@ -480,6 +480,12 @@ index 8edd5bd..785aaea 100644
 +        "SymphoniaJapaneseBattles",
 +        false
 +    ),
++    SYMPHONIA_JAPANESE_SCENES(
++        Settings.FILE_DOLPHIN,
++        Settings.SECTION_INI_CORE,
++        "SymphoniaJapaneseScenes",
++        false
++    ),
 +    SYMPHONIA_WIDESCREEN(
 +        Settings.FILE_DOLPHIN,
 +        Settings.SECTION_INI_CORE,
@@ -495,7 +501,7 @@ index 8edd5bd..785aaea 100644
      ),
      MAIN_ALLOW_SD_WRITES(
          Settings.FILE_DOLPHIN,
-@@ -162,7 +204,7 @@ enum class BooleanSetting(
+@@ -162,7 +210,7 @@ enum class BooleanSetting(
          Settings.FILE_DOLPHIN,
          Settings.SECTION_INI_INTERFACE,
          "OnScreenDisplayMessages",
@@ -533,16 +539,17 @@ index 1802357..1a0a3f4 100644
      GFX_ENHANCE_FORCE_TEXTURE_FILTERING(
          Settings.FILE_GFX,
 diff --git a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/StringSetting.kt b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/StringSetting.kt
-index 512a33d..63cfa21 100644
+index 512a33d..d66bb35 100644
 --- a/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/StringSetting.kt
 +++ b/Source/Android/app/src/main/java/org/dolphinemu/dolphinemu/features/settings/model/StringSetting.kt
-@@ -47,6 +47,9 @@ enum class StringSetting(
+@@ -47,6 +47,10 @@ enum class StringSetting(
          "GFXBackend",
          NativeLibrary.GetDefaultGraphicsBackendConfigName()
      ),
 +    SYMPHONIA_TEXTURES(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "SymphoniaTextures", ""),
 +    SYMPHONIA_BUTTONS(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "SymphoniaButtons", ""),
 +    SYMPHONIA_JAPANESE_DISC(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "SymphoniaJapaneseDisc", ""),
++    SYMPHONIA_JAPANESE_DISC_2(Settings.FILE_DOLPHIN, Settings.SECTION_INI_CORE, "SymphoniaJapaneseDisc2", ""),
      MAIN_DUMP_PATH(Settings.FILE_DOLPHIN, Settings.SECTION_INI_GENERAL, "DumpPath", ""),
      MAIN_LOAD_PATH(Settings.FILE_DOLPHIN, Settings.SECTION_INI_GENERAL, "LoadPath", ""),
      MAIN_RESOURCEPACK_PATH(
@@ -1116,10 +1123,10 @@ index cddac14..1cdea45 100644
  const Info<bool> MAIN_SKIP_NKIT_WARNING{{System::Main, "Interface", "SkipNKitWarning"}, false};
  const Info<bool> MAIN_CONFIRM_ON_STOP{{System::Main, "Interface", "ConfirmStop"}, true};
 diff --git a/Source/Core/Core/Config/StaticRecompSettings.cpp b/Source/Core/Core/Config/StaticRecompSettings.cpp
-index 653deac..68c18ee 100644
+index 653deac..172a794 100644
 --- a/Source/Core/Core/Config/StaticRecompSettings.cpp
 +++ b/Source/Core/Core/Config/StaticRecompSettings.cpp
-@@ -8,4 +8,16 @@ const Info<bool> MAIN_STATICRECOMP_MODULE{{System::Main, "Core", "StaticRecompMo
+@@ -8,4 +8,18 @@ const Info<bool> MAIN_STATICRECOMP_MODULE{{System::Main, "Core", "StaticRecompMo
  const Info<u32> MAIN_STATICRECOMP_IDLE_PC{{System::Main, "Core", "StaticRecompIdlePC"}, 0};
  const Info<std::string> MAIN_STATICRECOMP_FALLBACK_RANGES{
      {System::Main, "Core", "StaticRecompFallbackRanges"}, ""};
@@ -1133,14 +1140,16 @@ index 653deac..68c18ee 100644
 +const Info<int> SYMPHONIA_CHEATS{{System::Main, "Core", "SymphoniaCheats"}, 0};
 +const Info<bool> SYMPHONIA_JAPANESE_SKITS{{System::Main, "Core", "SymphoniaJapaneseSkits"}, false};
 +const Info<bool> SYMPHONIA_JAPANESE_BATTLES{{System::Main, "Core", "SymphoniaJapaneseBattles"}, false};
++const Info<bool> SYMPHONIA_JAPANESE_SCENES{{System::Main, "Core", "SymphoniaJapaneseScenes"}, false};
 +const Info<std::string> SYMPHONIA_JAPANESE_DISC{{System::Main, "Core", "SymphoniaJapaneseDisc"}, ""};
++const Info<std::string> SYMPHONIA_JAPANESE_DISC_2{{System::Main, "Core", "SymphoniaJapaneseDisc2"}, ""};
 +const Info<int> SYMPHONIA_BONUSES{{System::Main, "Core", "SymphoniaBonuses"}, -1};
  }  // namespace Config
 diff --git a/Source/Core/Core/Config/StaticRecompSettings.h b/Source/Core/Core/Config/StaticRecompSettings.h
-index fbfccca..971b4bf 100644
+index fbfccca..4c79a96 100644
 --- a/Source/Core/Core/Config/StaticRecompSettings.h
 +++ b/Source/Core/Core/Config/StaticRecompSettings.h
-@@ -8,4 +8,23 @@ namespace Config
+@@ -8,4 +8,25 @@ namespace Config
  extern const Info<bool> MAIN_STATICRECOMP_MODULE;
  extern const Info<u32> MAIN_STATICRECOMP_IDLE_PC;
  extern const Info<std::string> MAIN_STATICRECOMP_FALLBACK_RANGES;
@@ -1160,7 +1169,9 @@ index fbfccca..971b4bf 100644
 +// Plays voices from a disc of the Japanese version. The USA version has none in skits.
 +extern const Info<bool> SYMPHONIA_JAPANESE_SKITS;
 +extern const Info<bool> SYMPHONIA_JAPANESE_BATTLES;  // only together with the skits
++extern const Info<bool> SYMPHONIA_JAPANESE_SCENES;   // only together with the skits
 +extern const Info<std::string> SYMPHONIA_JAPANESE_DISC;
++extern const Info<std::string> SYMPHONIA_JAPANESE_DISC_2;  // the other one, for the scenes on it
 +// Grade Shop bonuses to use in every game, or -1 to leave what the save has. For the PC launcher.
 +extern const Info<int> SYMPHONIA_BONUSES;
  }  // namespace Config

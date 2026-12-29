@@ -205,11 +205,12 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
                 disc1 = findDisc(0)?.getPath(),
                 disc2 = findDisc(1)?.getPath(),
                 otherRegionFound = games().any { it.getGameId().startsWith("GQS") && it.getGameId() != GAME_ID },
-                japaneseDisc = findJapanese()?.getPath(),
+                japaneseDiscs = findJapanese(),
                 japaneseVoices = when {
                     !BooleanSetting.SYMPHONIA_JAPANESE_SKITS.boolean -> 0
                     !BooleanSetting.SYMPHONIA_JAPANESE_BATTLES.boolean -> 1
-                    else -> 2
+                    !BooleanSetting.SYMPHONIA_JAPANESE_SCENES.boolean -> 2
+                    else -> 3
                 },
                 saves = saves,
                 edit = edited?.let { save ->
@@ -246,12 +247,15 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
     private fun findDisc(number: Int): GameFile? =
         games().firstOrNull { it.getGameId() == GAME_ID && it.getDiscNumber() == number }
 
-    private fun findJapanese(): GameFile? =
-        games().filter { it.getGameId() == JAPANESE_ID }.minByOrNull { it.getDiscNumber() }
+    private fun findJapanese(): Map<Int, String> =
+        games().filter { it.getGameId() == JAPANESE_ID }.associate { it.getDiscNumber() + 1 to it.getPath() }.toSortedMap()
 
-    /** Tells the runtime where the disc is now. It keeps the old place while the discs are still being looked for. */
-    private fun setJapaneseDisc() {
-        findJapanese()?.let { StringSetting.SYMPHONIA_JAPANESE_DISC.setString(NativeConfig.LAYER_BASE, it.getPath()) }
+    /** Tells the runtime where the discs are now. It keeps the old places while they are still being looked for. */
+    private fun setJapaneseDiscs() {
+        val discs = findJapanese().values.toList()
+        if (discs.isEmpty()) return
+        StringSetting.SYMPHONIA_JAPANESE_DISC.setString(NativeConfig.LAYER_BASE, discs[0])
+        StringSetting.SYMPHONIA_JAPANESE_DISC_2.setString(NativeConfig.LAYER_BASE, discs.getOrElse(1) { "" })
     }
 
     private fun readMapping(): Map<PadControl, String> {
@@ -295,7 +299,7 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
         if (!NativeLibrary.IsRunning()) {
             val shown = if (Symbols.inGame(this)) Symbols.shown(this).forGame(readMapping()) else ""
             StringSetting.SYMPHONIA_BUTTONS.setString(NativeConfig.LAYER_BASE, shown)
-            setJapaneseDisc()
+            setJapaneseDiscs()
             NativeConfig.save(NativeConfig.LAYER_BASE)
         }
         EmulationActivity.launch(this, discs.toTypedArray(), false)
@@ -479,9 +483,10 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
     override fun rescanDiscs() = whenReady { GameFileCacheManager.startRescan() }
 
     override fun setJapaneseVoices(where: Int) = save {
-        setJapaneseDisc()
+        setJapaneseDiscs()
         BooleanSetting.SYMPHONIA_JAPANESE_SKITS.setBoolean(NativeConfig.LAYER_BASE, where >= 1)
         BooleanSetting.SYMPHONIA_JAPANESE_BATTLES.setBoolean(NativeConfig.LAYER_BASE, where >= 2)
+        BooleanSetting.SYMPHONIA_JAPANESE_SCENES.setBoolean(NativeConfig.LAYER_BASE, where >= 3)
     }
 
     override fun setShowSpeed(shown: Boolean) = save {

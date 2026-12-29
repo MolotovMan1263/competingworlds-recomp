@@ -9,7 +9,8 @@ of your own discs as ISO files. Please don't ask for ISOs, or for builds with th
 
 Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to their owners.
 
-> **Status: early.** Look at [What has been tested](#what-has-been-tested) before you spend an evening on it.
+> **Status: 1.0.** A player has reported finishing the whole game on a PC. [What has been tested](#what-has-been-tested) lists what
+> has been tried and on which devices.
 
 ## What it adds
 
@@ -25,7 +26,7 @@ Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to
 - A save editor: weapons and the power of the Fell Arms, armor and accessories, items, Gald, Grade, affection, cooking, levels, techs, titles, mystic artes and EX Skills
 - Press Start to skip any movie, including the narration of a new game
 - Use an HD texture pack that you downloaded
-- Hear the Japanese voices in battles and in skits, which are silent in the USA version, if you also have a Japanese disc
+- Hear the Japanese voices in story scenes, battles and skits, which are silent in the USA version, if you also have the Japanese discs
 - On dual-screen Android devices: a live map, party and enemy HP on the lower screen
 
 On PC the settings are in the launcher, and you change them before you play. On Android they are also in the pause menu.
@@ -107,8 +108,12 @@ party.
 The USA version still plays a voice file for every line of a skit, but the files are silent. With a disc of the Japanese
 GameCube version (`GTOJAF`, disc 1 or 2, as ISO, CISO or RVZ), the game plays the voices from there. Choose it under
 **Discs > Japanese disc** on PC. On Android, put it into the folder with your other discs. **Discs > Japanese voices** (Android:
-**Voices**) then switches between off, skits, and skits and battles. Battles include the party's attack cries, which the
-game loads only when it starts, so a quick save keeps the ones it was made with. Story scenes and movies stay in English.
+**Voices**) then switches between off, skits, skits and battles, and all of those with story scenes. Battles include the party's attack cries, which the
+game loads only when it starts, so a quick save keeps the ones it was made with. Movies stay in English.
+
+One Japanese disc is enough for skits and battles. Each has the story scenes of its own half, so you need both to hear all of them.
+On PC, the launcher finds the second one by itself if it is in the same folder. In 15 places, the Japanese line says at once what
+the English version splits into two text boxes, so the second one is silent.
 The disc is only read. Leave it where it is while you play.
 
 ## HD textures
@@ -175,15 +180,18 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
 
 ## What has been tested
 
+- **The whole game:** a player has reported a playthrough from start to finish on a PC, with versions before 1.0.0.
+  No full playthrough on Android has been reported yet.
 - **PC launcher:** building from an empty folder, stopping and going on, settings reaching the game. On one PC.
 - **Windows download:** builds the whole game from both discs with only its own files, and runs it as fast as the version built
   with Visual Studio. On one PC, which also has developer tools installed.
 - **HD textures:** PandaVenom's pack (v0.96, 7,030 textures) in a story scene, a town, a battle and on the overworld, on one PC.
   It cost little or no speed there. On an AYN Thor, a town and the overworld ran at full speed without stutter.
-- **Japanese voices:** two skits and a few battles, with quick saves made in the middle of them, on one PC, and a short session on an AYN Thor.
+- **Japanese voices:** two skits, a few battles and the first story scene, with quick saves made in the middle of them, on one PC. Skits,
+  battles and that story scene also in short sessions on an AYN Thor. The files the game gets for the 7,058 lines in story scenes were compared with the discs. Scenes on
+  disc 2, and scenes that go on without a button press, have not been played with them.
 - **PC:** story scenes, towns, the overworld, battles, saving and the change to disc 2, in short sessions.
-  Nobody has played it from start to finish yet.
-- **Android:** it builds, and the launcher passes its tests on a PC. It has been played on an AYN Odin 2 Portal and an AYN Thor (8 Gen 2), but not from start to finish.
+- **Android:** it builds, and the launcher passes its tests on a PC. It has been played on an AYN Odin 2 Portal and an AYN Thor (8 Gen 2).
 - **Stutter:** on an Odin 2 Portal with the discs on an SD card, a log showed no stops for new shaders any more, which Android now
   builds in the background. The change for slow storage was measured on a PC with a slowed-down disc: entering a place went from
   nine short stops to none caused by the disc. On the Odin it was only judged by eye.

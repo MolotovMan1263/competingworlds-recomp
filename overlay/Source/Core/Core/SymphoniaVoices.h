@@ -12,7 +12,7 @@ namespace DiscIO
 class Volume;
 }
 
-// The Japanese voices for skits. The USA version plays a silent recording for every line of a skit and also mutes
+// The Japanese voices, for skits, battles and story scenes. The USA version plays a silent recording for every line of a skit and also mutes
 // them. This makes the game read those files from the player's own Japanese disc instead, and lifts the mute.
 // Nothing is copied: the drive answers for a second disc that starts where the first one ends.
 namespace SymphoniaVoices

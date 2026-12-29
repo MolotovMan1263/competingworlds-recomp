@@ -50,9 +50,9 @@ data class HomeState(
     val disc1: String? = null,
     val disc2: String? = null,
     val otherRegionFound: Boolean = false,
-    /** A disc of the Japanese version, for its voices. */
-    val japaneseDisc: String? = null,
-    /** Where they are heard: 0 nowhere, 1 in skits, 2 also in battles. */
+    /** The discs of the Japanese version that were found, by number, for their voices. */
+    val japaneseDiscs: Map<Int, String> = emptyMap(),
+    /** Where they are heard: 0 nowhere, 1 in skits, 2 also in battles, 3 also in story scenes. */
     val japaneseVoices: Int = 0,
     val saves: List<SaveSlot> = emptyList(),
     val edit: EditState? = null,

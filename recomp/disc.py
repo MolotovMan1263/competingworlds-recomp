@@ -13,18 +13,19 @@ class DiscError(Exception):
 
 
 def check_japanese(path):
-    """Checks the Japanese disc for its voices. Either of the two works, and the runtime reads compressed ones too."""
+    """Checks that this is a Japanese disc and returns its number, 1 or 2. The runtime reads compressed ones too."""
     with open(path, "rb") as file:
         kind = file.read(4)
         # Where the first bytes of the disc are in each kind of file
         file.seek({b"CISO": 0x8000, b"RVZ\x01": 0x58, b"WIA\x01": 0x58}.get(kind, 0))
-        found = file.read(6)
+        found, number = file.read(6), file.read(1)
     if kind == b"\x01\xc0\x0b\xb1":
         raise DiscError("GCZ files don't work here. Convert it to ISO or RVZ in Dolphin first.")
     if found == GAME_ID:
         raise DiscError("This is your USA disc. The voices are on the Japanese one.")
     if found != b"GTOJAF":
         raise DiscError("This isn't a disc of the Japanese GameCube version.")
+    return number[0] + 1 if number else 1
 
 
 class Disc:

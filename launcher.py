@@ -221,12 +221,13 @@ class Launcher:
         else:
             rows.append(Row("Build the game", act=self.start_build, hint="Done once. " + ("It takes 4 minutes or more, and 2 GB on this drive." if KIT else
                                                         "It takes a long time and about 10 GB on this drive.")))
-        disc = self.japanese_disc
-        gone = bool(disc) and not Path(disc).exists()
+        discs = self.japanese_discs
+        gone = bool(discs) and not self.japanese_found
+        name = Path(discs[0]).name if len(discs) == 1 else "Disc 1 and 2"
         rows.append(Row("Japanese voices", self.VOICES[self.voices], self.switch_voices,
-                        "In skits, which are silent in this version, or also in battles. Needs a disc of the Japanese version."))
-        rows.append(Row("Japanese disc", "The file is gone" if gone else Path(disc).name if disc else "Not chosen", self.choose_japanese,
-                        "Disc 1 or 2 of the Japanese GameCube version. It is only read, never changed.", "red" if gone else "teal"))
+                        "In skits, which are silent in this version, also in battles, or also in story scenes. Movies stay English."))
+        rows.append(Row("Japanese disc", "The file is gone" if gone else name if discs else "Not chosen", self.choose_japanese,
+                        "Of the Japanese GameCube version. One is enough for skits and battles. Each has the story scenes of its half.", "red" if gone else "teal"))
         return "Discs", rows
 
     def page_display(self):
@@ -654,24 +655,59 @@ class Launcher:
         self.draw()
 
     @property
-    def japanese_disc(self):
-        return self.settings.core.get("Core", "SymphoniaJapaneseDisc")
+    def japanese_discs(self):
+        chosen = [self.settings.core.get("Core", key) for key in ("SymphoniaJapaneseDisc", "SymphoniaJapaneseDisc2")]
+        return [disc for disc in chosen if disc]
 
-    VOICES = ["Off", "Skits", "Skits and battles"]
+    @property
+    def japanese_found(self):
+        """The chosen discs that are still there, by number."""
+        found = {}
+        for disc in self.japanese_discs:
+            try:
+                found.setdefault(check_japanese(disc), disc)
+            except (DiscError, OSError):
+                pass
+        return found
+
+    def set_japanese(self, found):
+        """Remembers these discs, and looks for a missing one next to the other."""
+        for folder in {Path(disc).parent for disc in found.values()} if len(found) == 1 else ():
+            for file in sorted(folder.iterdir()):
+                if file.suffix.lower() in (".iso", ".gcm", ".ciso", ".rvz", ".wia"):
+                    try:
+                        found.setdefault(check_japanese(file), str(file))
+                    except (DiscError, OSError):
+                        pass
+        discs = [found[number] for number in sorted(found)] + [""]
+        self.settings.core.set("Core", "SymphoniaJapaneseDisc", discs[0])
+        self.settings.core.set("Core", "SymphoniaJapaneseDisc2", discs[1])
+        return found
+
+    VOICES = ["Off", "Skits", "Skits and battles", "Skits, battles, story"]
+    VOICE_KEYS = ["SymphoniaJapaneseSkits", "SymphoniaJapaneseBattles", "SymphoniaJapaneseScenes"]
 
     @property
     def voices(self):
-        s = self.settings
-        return 0 if not s.switch("SymphoniaJapaneseSkits", False) else 1 + s.switch("SymphoniaJapaneseBattles", False)
+        where = 0
+        while where < len(self.VOICE_KEYS) and self.settings.switch(self.VOICE_KEYS[where], False):
+            where += 1
+        return where
 
     def set_voices(self, where):
-        self.settings.set_switch("SymphoniaJapaneseSkits", where >= 1)
-        self.settings.set_switch("SymphoniaJapaneseBattles", where >= 2)
+        for i, key in enumerate(self.VOICE_KEYS):
+            self.settings.set_switch(key, where > i)
+        self.message = ""
+        if where == len(self.VOICE_KEYS):
+            found = self.set_japanese(self.japanese_found)
+            if len(found) == 1:
+                missing = 3 - next(iter(found))
+                self.message = f"Story scenes on disc {missing} stay English until you also choose Japanese disc {missing}."
 
     def switch_voices(self):
         if self.game:
             self.message = "Close the game first. It would overwrite your changes."
-        elif self.japanese_disc and Path(self.japanese_disc).exists():
+        elif self.japanese_found:
             self.set_voices((self.voices + 1) % len(self.VOICES))
         elif self.voices:
             self.set_voices(0)
@@ -689,13 +725,13 @@ class Launcher:
 
     def take_japanese(self, path):
         try:
-            check_japanese(path)
+            number = check_japanese(path)
         except (DiscError, OSError) as problem:
             self.message = str(problem)
             return
-        self.settings.core.set("Core", "SymphoniaJapaneseDisc", str(Path(path).resolve()))
+        self.set_japanese(self.japanese_found | {number: str(Path(path).resolve())})
         self.set_voices(max(self.voices, 1))
-        self.message = "Ready. You hear the voices the next time you play."
+        self.message = self.message or "Ready. You hear the voices the next time you play."
 
     def choose(self, number):
         if self.build:

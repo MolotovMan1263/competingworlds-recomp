@@ -972,7 +972,7 @@ class HomeScreenTest {
         shoot(view, "5-discs-voices-missing")
         press()
         assertTrue(calls.isEmpty())
-        val found = ready.copy(japaneseDisc = "/sdcard/Symphonia/Tales of Symphonia (Japan) (Disc 1).ciso")
+        val found = ready.copy(japaneseDiscs = mapOf(1 to "/sdcard/Symphonia/Tales of Symphonia (Japan) (Disc 1).ciso"))
         view.render(found)
         layOut(view)
         press()
@@ -983,11 +983,15 @@ class HomeScreenTest {
         layOut(view)
         shoot(view, "5-discs-voices-on")
         press()
+        view.render(found.copy(japaneseVoices = 3))
+        layOut(view)
+        shoot(view, "5-discs-voices-story")
+        press()
         // Without the disc, it can still be turned off.
         view.render(ready.copy(japaneseVoices = 2))
         layOut(view)
         press()
-        assertEquals(listOf("voices 1", "voices 2", "voices 0", "voices 0"), calls)
+        assertEquals(listOf("voices 1", "voices 2", "voices 3", "voices 0", "voices 0"), calls)
     }
 
     @Test
