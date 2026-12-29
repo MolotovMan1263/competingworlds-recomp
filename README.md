@@ -180,7 +180,7 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
 
 ## What has been tested
 
-- **The whole game:** a player has reported a playthrough from start to finish on a PC, with versions before 1.0.0.
+- **The whole game:** a player has reported a playthrough from start to finish on a PC, with versions before 1.0.
   No full playthrough on Android has been reported yet.
 - **PC launcher:** building from an empty folder, stopping and going on, settings reaching the game. On one PC.
 - **Windows download:** builds the whole game from both discs with only its own files, and runs it as fast as the version built
