@@ -34,6 +34,9 @@ enum class PadControl(
     Z("Z", 0, listOf(4), 324f, 48f, 40f, "U. Attack"),
     START("Start", 0, listOf(5), 200f, 112f, 18f),
 
+    // Not on a real pad: see Core/SymphoniaArtes.h.
+    ARTES("2nd artes", 0, listOf(6), 160f, 28f, 30f),
+
     // The trigger's click and its analog travel follow the same input.
     L("L", 3, listOf(0, 2), 106f, 24f, 50f, "Delay Spell"),
     R("R", 3, listOf(1, 3), 294f, 24f, 50f, "Target Change"),
@@ -45,7 +48,7 @@ enum class PadControl(
     val steps get() = if (isDirectional) DIRECTIONS.size else 1
 
     /** Battle actions are the game's defaults, from its Customize screen. */
-    val hint get() = if (battle != null) "$title: $battle in battle by default. Select to change." else "$title. Select to change."
+    val hint get() = if (this == ARTES) "Hold it in battle or in the Tech menu for four more artes." else if (battle != null) "$title: $battle in battle by default. Select to change." else "$title. Select to change."
 
     fun prompt(step: Int) = when {
         !isDirectional -> "Press the button for $title"
@@ -68,10 +71,25 @@ class ControlPainter(private val art: GameArt) {
             PadControl.STICK -> stick(canvas, x, y, size, 0xFFB4B4BC.toInt(), 0xFF7C7C86.toInt())
             PadControl.C_STICK -> stick(canvas, x, y, size, 0xFFF2D246.toInt(), 0xFFB08E20.toInt())
             PadControl.DPAD -> dpad(canvas, x, y, size)
+            PadControl.ARTES -> secondArtes(canvas, x, y, size)
             else -> {
                 disc(canvas, x, y, size / 2, OUTLINE)
                 disc(canvas, x, y, size * 0.36f, 0xFFB4B4BC.toInt())
             }
+        }
+    }
+
+    /** The button for artes, with a plus. */
+    private fun secondArtes(canvas: Canvas, x: Float, y: Float, size: Float) {
+        art.buttons['b']?.let { art.picture(canvas, it.first, x - size / 2, y - size / 2, size * 0.9f, size * 0.9f) }
+        val long = size * 0.24f
+        val short = size * 0.08f
+        for ((edge, color) in listOf(size * 0.06f to OUTLINE, 0f to 0xFFF4C84A.toInt())) {
+            paint.style = Paint.Style.FILL
+            paint.color = color
+            for ((w, h) in listOf(long to short, short to long)) canvas.drawRect(
+                x + size * 0.28f - w - edge, y - size * 0.24f - h - edge, x + size * 0.28f + w + edge, y - size * 0.24f + h + edge, paint
+            )
         }
     }
 

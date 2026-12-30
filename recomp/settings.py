@@ -4,6 +4,7 @@ import re
 import shutil
 from pathlib import Path
 
+SHAPES = "4:3", "16:9", "Whole window"
 RESOLUTIONS = [("640x528", "Original"), ("1280x720", "2x (720p)"), ("1920x1080", "3x (1080p)"),
                ("2560x1440", "4x (1440p)"), ("3840x2160", "6x (4K)")]
 
@@ -14,8 +15,10 @@ EXP_MASK = HALF | DOUBLE | TEN
 CHEAT_HP, CHEAT_TP, FEW, MANY, SAVE_ANYWHERE, UNISON = 0x01, 0x02, 0x10, 0x20, 0x40, 0x80
 ENEMIES = [(0, "Normal"), (FEW, "Fewer"), (MANY, "More")]
 
+SECOND_ARTES = "2nd artes"  # not on a real pad: see Core/SymphoniaArtes.h
 # Name in the launcher, and the inputs of the emulated controller it sets
 CONTROLS = [("A", ["Buttons/A"]), ("B", ["Buttons/B"]), ("X", ["Buttons/X"]), ("Y", ["Buttons/Y"]), ("Z", ["Buttons/Z"]),
+            (SECOND_ARTES, ["Buttons/Artes"]),
             ("L", ["Triggers/L", "Triggers/L-Analog"]), ("R", ["Triggers/R", "Triggers/R-Analog"]), ("Start", ["Buttons/Start"]),
             *[(f"Stick {d.lower()}", [f"Main Stick/{d}"]) for d in ("Up", "Down", "Left", "Right")],
             *[(f"C-stick {d.lower()}", [f"C-Stick/{d}"]) for d in ("Up", "Down", "Left", "Right")],
@@ -73,6 +76,7 @@ class Settings:
         self.user, self.defaults = Path(user), Path(defaults)
         prepare(user, defaults)
         self.load()
+        self._add_second_artes()
 
     def load(self):
         self.core = Ini(self.user / "Config/Dolphin.ini")
@@ -80,11 +84,28 @@ class Settings:
         self.video = Ini(self.user / "config.ini")
         self.graphics = Ini(self.user / "Config/GFX.ini")
 
+    def _add_second_artes(self):
+        """Settings from before 1.1.0 don't have this button. It gets its usual inputs, unless they have another job."""
+        name = "Buttons/Artes"
+        if not self.pad.get("GCPad1", name):
+            usual = Ini(self.defaults / "GCPadNew.ini").get("GCPad1", name).split("|")
+            free = [i for i in usual if not any(i in line for line in self.pad.lines)]
+            if free:
+                self.pad.set("GCPad1", name, "|".join(free))
+
     def switch(self, name, default):
         return self.core.get("Core", name, str(default)).lower() == "true"
 
     def set_switch(self, name, on):
         self.core.set("Core", name, str(bool(on)))
+
+    @property
+    def shape(self):  # place in SHAPES
+        return 0 if not self.switch("SymphoniaWidescreen", True) else 2 if self.switch("SymphoniaFitScreen", False) else 1
+
+    def set_shape(self, shape):
+        self.set_switch("SymphoniaWidescreen", shape != 0)
+        self.set_switch("SymphoniaFitScreen", shape == 2)
 
     def number(self, name, default):
         try:

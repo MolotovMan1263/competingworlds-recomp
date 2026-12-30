@@ -32,8 +32,10 @@
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/PowerPC/StaticRecomp/StaticRecompABI.h"
 #include "Core/State.h"
+#include "Core/SymphoniaArtes.h"
 #include "Core/SymphoniaVoices.h"
 #include "Core/System.h"
+#include "VideoCommon/Present.h"
 
 namespace Symphonia
 {
@@ -45,8 +47,11 @@ struct Value
 {
   u32 address;
   u32 normal;
-  u32 wide;
+  u32 wide;  // for 16:9
 };
+
+constexpr float WIDTH_4_3 = 640.0f, WIDTH_16_9 = 853.33331f, WIDTH_32_9 = 1706.6666f;
+std::atomic<float> s_picture_width = WIDTH_16_9;
 
 constexpr u32 W640 = 0x44200000, W853 = 0x44555555, R4_3 = 0x3FAAAAAB, R16_9 = 0x3FE38E39;
 
@@ -64,14 +69,36 @@ constexpr Value BATTLE_VALUES[] = {
 constexpr Value FIELD_VALUES[] = {{0x80C2D4E8, 0x3FB6DB6E, 0x3FF3CF38}};
 
 template <size_t N>
-void Apply(const Core::CPUThreadGuard& guard, const Value (&values)[N], bool wide)
+void Apply(const Core::CPUThreadGuard& guard, const Value (&values)[N], float width)
 {
   for (const Value& value : values)
   {
-    // Only replace what is known, so nothing else that uses this memory can be damaged.
-    if (MMU::HostRead<u32>(guard, value.address) == (wide ? value.normal : value.wide))
-      MMU::HostWrite<u32>(guard, wide ? value.wide : value.normal, value.address);
+    const float normal = std::bit_cast<float>(value.normal);
+    const u32 wanted = width == WIDTH_4_3  ? value.normal :
+                       width == WIDTH_16_9 ? value.wide :
+                                             std::bit_cast<u32>(normal * (width / WIDTH_4_3));
+    const u32 now = MMU::HostRead<u32>(guard, value.address);
+    // Only replace what this can have written, so nothing else that uses this memory is damaged.
+    const float shown = std::bit_cast<float>(now);
+    if (now != wanted && shown >= normal && shown <= normal * (WIDTH_32_9 / WIDTH_4_3) * 1.0001f)
+      MMU::HostWrite<u32>(guard, wanted, value.address);
   }
+}
+
+float WantedWidth()
+{
+  if (!Config::Get(Config::SYMPHONIA_WIDESCREEN))
+    return WIDTH_4_3;
+  float shape = 16.0f / 9.0f;
+  if (Config::Get(Config::SYMPHONIA_FIT_SCREEN) && g_presenter &&
+      g_presenter->GetBackbufferHeight() > 0)
+  {
+    shape = static_cast<float>(g_presenter->GetBackbufferWidth()) /
+            static_cast<float>(g_presenter->GetBackbufferHeight());
+  }
+  if (std::abs(shape - 16.0f / 9.0f) < 0.01f)
+    return WIDTH_16_9;
+  return std::clamp(shape * 480.0f, WIDTH_4_3, WIDTH_32_9);
 }
 
 // Read by the code that recomp/hooks.py builds into the recompiled module. This spot is
@@ -124,13 +151,13 @@ constexpr u32 WORLD_POINTER = 0x80C893A8;
 constexpr s32 WORLD_WIDTH = 76800, WORLD_HEIGHT = 57600, WORLD_OFFSET = 3200;
 constexpr u32 MAX_FIGHTERS = 12;
 // The boxes shown after a battle: x, y, width and height as 16 bits each. They wait to the right of
-// the picture and then come in by 32 a frame. The wide places are no whole number of steps away, so
-// that a box on its way in never looks like one that waits.
+// the picture and then come in by 32 a frame. The wide places are no whole number of steps away from
+// the original ones, so that a box on its way in never looks like one that waits.
 constexpr u32 BATTLE_POINTER = 0x812C0260;
 constexpr u32 ITEM_BOX = 412 + 156;
-constexpr u32 ITEM_BOX_X = 656, ITEM_BOX_WIDE_X = 872;
+constexpr u32 ITEM_BOX_X = 656, ITEM_BOX_STEP = 8;
 constexpr u32 OTHER_BOXES = 412 + 196;  // two of them, for cooking and EX Skills
-constexpr u32 OTHER_BOX_X = 736, OTHER_BOX_WIDE_X = 880;
+constexpr u32 OTHER_BOX_X = 736, OTHER_BOX_STEP = 16;
 constexpr u32 BOX_STEP = 412 + 195;
 constexpr u8 BOX_STEP_WAIT = 0, BOX_STEP_CHANGE = 3;
 
@@ -292,8 +319,12 @@ void FixMysticArtes(const Core::CPUThreadGuard& guard, u32 save)
 
 // The boxes wait just outside the original picture, where widescreen shows them. Let them wait
 // further out. The game still stops them in the same place.
-void MoveWaitingBoxes(const Core::CPUThreadGuard& guard)
+void MoveWaitingBoxes(const Core::CPUThreadGuard& guard, float shown)
 {
+  // The first place outside the picture with the given remainder, 872 and 880 for 16:9
+  const auto outside = [shown](u32 remainder) {
+    return static_cast<u16>((static_cast<u32>(shown) + 15 + 31 - remainder) / 32 * 32 + remainder);
+  };
   const u32 battle = MMU::HostRead<u32>(guard, BATTLE_POINTER);
   if (battle < 0x81200000 || battle >= 0x81700000)
     return;
@@ -302,14 +333,14 @@ void MoveWaitingBoxes(const Core::CPUThreadGuard& guard)
   if (step == BOX_STEP_WAIT && MMU::HostRead<u16>(guard, battle + ITEM_BOX) == ITEM_BOX_X &&
       (width == 260 || width == 520))
   {
-    MMU::HostWrite<u16>(guard, ITEM_BOX_WIDE_X, battle + ITEM_BOX);
+    MMU::HostWrite<u16>(guard, outside(ITEM_BOX_STEP), battle + ITEM_BOX);
   }
   for (u32 box = battle + OTHER_BOXES; box < battle + OTHER_BOXES + 16; box += 8)
   {
     if (step != BOX_STEP_CHANGE && MMU::HostRead<u16>(guard, box) == OTHER_BOX_X &&
         MMU::HostRead<u32>(guard, box + 4) == ((520 << 16) | 36))
     {
-      MMU::HostWrite<u16>(guard, OTHER_BOX_WIDE_X, box);
+      MMU::HostWrite<u16>(guard, outside(OTHER_BOX_STEP), box);
     }
   }
 }
@@ -434,13 +465,19 @@ bool IsSymphonia()
   return SConfig::GetInstance().GetGameID() == "GQSEAF";
 }
 
+float PictureWidth()
+{
+  return s_picture_width;
+}
+
 void ApplyFrame(const Core::CPUThreadGuard& guard)
 {
   if (!IsSymphonia())
     return;
   s_mode = MMU::HostRead<u16>(guard, GAME_MODE);
-  const bool wide = Config::Get(Config::SYMPHONIA_WIDESCREEN);
-  Apply(guard, MAIN_VALUES, wide);
+  const float width = WantedWidth();
+  s_picture_width = width;
+  Apply(guard, MAIN_VALUES, width);
   const u32 world_60fps = Config::Get(Config::SYMPHONIA_WORLD_60FPS) ? WORLD_60FPS_ON : 0;
   if (MMU::HostRead<u32>(guard, WORLD_60FPS_FLAG) != world_60fps)
     MMU::HostWrite<u32>(guard, world_60fps, WORLD_60FPS_FLAG);
@@ -448,19 +485,20 @@ void ApplyFrame(const Core::CPUThreadGuard& guard)
   const bool battle_loaded = MMU::HostRead<u32>(guard, 0x81201A44) == 0xC02436C0;
   if (battle_loaded)
   {
-    Apply(guard, BATTLE_VALUES, wide);
-    if (wide)
-      MoveWaitingBoxes(guard);
+    Apply(guard, BATTLE_VALUES, width);
+    if (width > WIDTH_4_3)
+      MoveWaitingBoxes(guard, width);
   }
   const bool world_loaded = MMU::HostRead<u32>(guard, 0x80C2B274) == 0x4B4D23B1;
   if (world_loaded)
-    Apply(guard, FIELD_VALUES, wide);
+    Apply(guard, FIELD_VALUES, width);
   SkipIntro(guard);
   // The game sets this for the opening movie only. All movies are played by the same screen.
   if (MMU::HostRead<u16>(guard, GAME_MODE) == MODE_INTRO)
     MMU::HostWrite<u8>(guard, 1, MOVIE_CAN_SKIP);
   ApplyCheats(guard, battle_loaded);
   SymphoniaVoices::ApplyFrame(guard);
+  SymphoniaArtes::ApplyFrame(guard, battle_loaded && MMU::HostRead<u16>(guard, GAME_MODE) == MODE_BATTLE);
   static u32 s_frame = 0;
   if (++s_frame % 8 != 0)
     return;

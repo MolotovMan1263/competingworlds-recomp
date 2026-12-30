@@ -92,7 +92,7 @@ data class LiveStatus(
 class LowerView(context: Context, private val actions: Actions) : GameScreen(context) {
     interface Actions {
         fun setResolution(scale: Int)
-        fun setWidescreen(wide: Boolean)
+        fun setShape(shape: Int)
         fun setSmoothWorld(smooth: Boolean)
         fun setShowSpeed(shown: Boolean)
         fun setBonuses(bonuses: Int)
@@ -301,7 +301,7 @@ class LowerView(context: Context, private val actions: Actions) : GameScreen(con
         entry(display, "resolution", "Resolution", "${settings.resolution}x") {
             actions.setResolution(if (settings.resolution >= 4) 1 else settings.resolution + 1)
         }
-        entry(display, "wide", "Widescreen", settings.widescreen) { actions.setWidescreen(!settings.widescreen) }
+        entry(display, "shape", "Picture", ScreenShape.name(settings.shape)) { actions.setShape(ScreenShape.next(settings.shape)) }
         entry(display, "smooth", "60 fps overworld", settings.smoothWorld) {
             actions.setSmoothWorld(!settings.smoothWorld)
         }
@@ -458,7 +458,7 @@ class LowerScreen(
             status, PauseState(
                 IntSetting.GFX_EFB_SCALE.int,
                 showSpeed = BooleanSetting.GFX_SHOW_SPEED.boolean,
-                widescreen = BooleanSetting.SYMPHONIA_WIDESCREEN.boolean,
+                shape = ScreenShape.read(),
                 smoothWorld = BooleanSetting.SYMPHONIA_WORLD_60FPS.boolean,
                 bonuses = bonuses,
                 blur = BooleanSetting.SYMPHONIA_BLUR.boolean,
@@ -477,8 +477,8 @@ class LowerScreen(
     override fun setResolution(scale: Int) =
         save { IntSetting.GFX_EFB_SCALE.setInt(NativeConfig.LAYER_BASE_OR_CURRENT, scale) }
 
-    override fun setWidescreen(wide: Boolean) =
-        save { BooleanSetting.SYMPHONIA_WIDESCREEN.setBoolean(NativeConfig.LAYER_BASE_OR_CURRENT, wide) }
+    override fun setShape(shape: Int) =
+        save { ScreenShape.write(NativeConfig.LAYER_BASE_OR_CURRENT, shape) }
 
     override fun setSmoothWorld(smooth: Boolean) =
         save { BooleanSetting.SYMPHONIA_WORLD_60FPS.setBoolean(NativeConfig.LAYER_BASE_OR_CURRENT, smooth) }

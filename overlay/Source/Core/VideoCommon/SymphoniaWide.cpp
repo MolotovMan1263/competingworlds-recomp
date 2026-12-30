@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 
+#include "Core/Symphonia.h"
 #include "VideoCommon/BPMemory.h"
 #include "VideoCommon/CPMemory.h"
 #include "VideoCommon/VertexLoaderBase.h"
@@ -19,10 +20,8 @@ namespace Symphonia
 {
 namespace
 {
-// Width of the original picture, and the horizontal scale of a projection that shows 853 of that
-// unit.
+// Width of the original picture
 constexpr float WIDTH = 640.0f;
-constexpr float WIDE_SCALE = 2.0f / 853.3333f;
 
 // Where the game recently copied the screen to.
 std::array<u32, 16> s_copies{};
@@ -63,10 +62,11 @@ void WidenSheets(const VertexLoaderBase* loader, OpcodeDecoder::Primitive primit
                  int count)
 {
   using enum OpcodeDecoder::Primitive;
-  // Only widescreen mode uses this projection.
+  // Only widescreen mode uses this projection. It shows more than 640 of the game's units.
   const auto& projection = xfmem.projection;
-  if (projection.type != ProjectionType::Orthographic ||
-      std::abs(projection.rawProjection[0] - WIDE_SCALE) > 0.000001f)
+  const float shown = PictureWidth();
+  if (shown <= WIDTH || projection.type != ProjectionType::Orthographic ||
+      std::abs(projection.rawProjection[0] - 2.0f / shown) > 0.000001f)
   {
     return;
   }

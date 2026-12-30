@@ -15,6 +15,8 @@ Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to
 ## What it adds
 
 - 16:9 widescreen, optional 60 fps overworld (30 in the original), higher resolution
+- Ultra-widescreen (experimental): **Picture** set to "Whole window" on PC or "Whole screen" on Android fills any shape up to
+  32:9. In some places the game's scenery ends beside the original picture, and the sides stay black. Movies stay 4:3
 - 120 fps (beta) on Android devices with a 120 Hz screen and a Qualcomm chip that supports it: the graphics chip predicts a
   picture between every two. Off by default, in the pause menu under Display. Tested on an Odin 2 Portal
   and an AYN Thor
@@ -24,6 +26,8 @@ Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to
 - Optional Grade Shop bonuses from the start, cheats, fast forward, intro skip
 - Quick save and quick load, anywhere in the game
 - A save editor: weapons and the power of the Fell Arms, armor and accessories, items, Gald, Grade, affection, cooking, levels, techs, titles, mystic artes and EX Skills
+- A second set of four artes for every character: hold LB (L1 on Android) and the artes button uses them. Hold it in the game's Tech
+  menu to choose them
 - Press Start to skip any movie, including the narration of a new game
 - Use an HD texture pack that you downloaded
 - Hear the Japanese voices in story scenes, battles and skits, which are silent in the USA version, if you also have the Japanese discs
@@ -195,9 +199,13 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
 - **Stutter:** on an Odin 2 Portal with the discs on an SD card, a log showed no stops for new shaders any more, which Android now
   builds in the background. The change for slow storage was measured on a PC with a slowed-down disc: entering a place went from
   nine short stops to none caused by the disc. On the Odin it was only judged by eye.
+- **Second set of artes:** Lloyd in battle, choosing them in the Tech menu, and saving, on one PC (where a test program held the button)
+  and with L1 on an AYN Odin 2 Portal. Loading them again was checked on the PC. Not with several players yet.
 - **Building on the device:** the app's steps, with the same compiler version, build the whole game on a PC (9 minutes).
   With 0.5.1 it took about 15 minutes on an Odin 2 Portal and under 20 on an AYN Thor. With 0.6.0 it took
   7 and a half minutes on the Thor. The app writes the time into `build-time.txt` in its folder.
+- **Ultra-widescreen:** 21:9 and 32:9 on a PC, in a window: overworld, towns, battles, menus, a skit and the opening movie. Not on
+  an ultrawide monitor or a phone yet.
 - **Not tested:** other regions (they won't work), Linux and macOS (the build script is for Windows).
 
 ## How it works
@@ -205,7 +213,7 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
 1. `recomp/disc.py` checks your ISO and extracts it.
 2. `recomp/link.py` adds the game's field and battle modules to its main program.
 3. [DolRecomp](https://github.com/ExpansionPak/DolRecomp) translates the PowerPC code to C.
-4. `recomp/hooks.py` adds our own C at about 20 addresses, for widescreen, 60 fps, faster loading and cheats.
+4. `recomp/hooks.py` adds our own C at about 25 addresses, for widescreen, 60 fps, faster loading and cheats.
 5. Clang compiles it, and [ModernGekko](https://github.com/ExpansionPak/ModernGekko) runs it.
 6. `recomp/assets.py` makes the maps, and the optional menu art, for the Android app.
 

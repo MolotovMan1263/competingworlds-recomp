@@ -38,7 +38,7 @@ def draw(name, kind, measure):
 
 def for_game(kind, control):
     """The runtime's SymphoniaButtons setting. control gives the gamepad's input for a control's inputs."""
-    names = [NAMES.get(control(inputs), "-") for _, inputs in settings.CONTROLS]
+    names = [NAMES.get(control(inputs), "-") for label, inputs in settings.CONTROLS if label != settings.SECOND_ARTES]
     found = names[:8]
     for first in (8, 12, 16):  # the stick, the C-stick and the D-pad: only if all four directions are on the same one
         parts = [name.partition("_") for name in names[first:first + 4]]

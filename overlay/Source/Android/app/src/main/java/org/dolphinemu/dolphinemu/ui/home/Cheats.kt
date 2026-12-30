@@ -62,6 +62,14 @@ data class Affection(val id: Int, val name: String, val value: Int) {
     }
 }
 
+/** The button for the second set of artes. Where the game uses it, it comes before the app's own buttons. */
+object SecondArtes {
+    /** Replaced in tests. */
+    var takes: (String) -> Boolean = { input ->
+        NativeLibrary.UsesSecondArtes() && input in PadControl.ARTES.expressions().first()
+    }
+}
+
 /** Speeds the game up: while L1 is held, or until it is tapped again. */
 object FastForward {
     const val SPEED = 3f
@@ -113,7 +121,7 @@ object FastForward {
     /** Returns true if this was the fast forward button. */
     fun takeKey(event: KeyEvent): Boolean {
         if (event.keyCode != KeyEvent.KEYCODE_BUTTON_L1 || !usesL1) return false
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !SecondArtes.takes("Button L1")) {
             held = true
             pressedAt = event.eventTime
             apply()
@@ -121,18 +129,22 @@ object FastForward {
             held = false
             if (event.eventTime - pressedAt < TAP_MS) locked = !locked
             apply()
+            return true
         }
-        return true
+        return held
     }
 
     private fun apply() = setSpeed(if (active) SPEED else 1f)
 }
 
-/** Whether no game button uses this input. */
-private fun isFree(input: String) = PadControl.entries.none { control ->
-    val group = EmulatedController.getGcPad(0).getGroup(control.group)
-    control.inputs.any { input in group.getControl(it).getControlReference().getExpression() }
+private fun PadControl.expressions(): List<String> {
+    val group = EmulatedController.getGcPad(0).getGroup(group)
+    return inputs.map { group.getControl(it).getControlReference().getExpression() }
 }
+
+/** Whether no button of a real GameCube pad uses this input. */
+private fun isFree(input: String) =
+    PadControl.entries.none { control -> control != PadControl.ARTES && control.expressions().any { input in it } }
 
 /** One save that can be made anywhere: holding L3 makes it and holding R3 goes back to it. */
 object QuickSave {
@@ -146,10 +158,13 @@ object QuickSave {
     private val handler = Handler(Looper.getMainLooper())
     private val answer = Handler(Looper.getMainLooper())
     private var busy = false
+    private var pressed = 0
     private val free = mutableMapOf<Int, Boolean>()
 
     /** False when the button has been given to a game button. */
-    fun uses(key: Int) = free.getOrPut(key) { isFree(if (key == KeyEvent.KEYCODE_BUTTON_THUMBL) "Button L3" else "Button R3") }
+    fun uses(key: Int) = free.getOrPut(key) { isFree(input(key)) }
+
+    private fun input(key: Int) = if (key == KeyEvent.KEYCODE_BUTTON_THUMBL) "Button L3" else "Button R3"
 
     fun setUses(key: Int, on: Boolean) {
         free[key] = on
@@ -166,12 +181,16 @@ object QuickSave {
         val key = event.keyCode
         if (key != KeyEvent.KEYCODE_BUTTON_THUMBL && key != KeyEvent.KEYCODE_BUTTON_THUMBR || !uses(key)) return false
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            pressed = if (SecondArtes.takes(input(key))) 0 else key
+            if (pressed == 0) return false
             release()
             handler.postDelayed({ if (key == KeyEvent.KEYCODE_BUTTON_THUMBL) save(say) else load(say) }, HOLD_MS)
-        } else if (event.action == KeyEvent.ACTION_UP) {
+        } else if (event.action == KeyEvent.ACTION_UP && pressed == key) {
             release()
+            pressed = 0
+            return true
         }
-        return true
+        return pressed == key
     }
 
     /** [say] gets the result once the file is complete. */

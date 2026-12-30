@@ -97,6 +97,9 @@ bool SetAffection(Core::System& system, u32 character, s32 value);
 constexpr u32 PC_MATRIX_MULTIPLY = 0x800FD6F0, PC_LOAD_MATRIX = 0x801172C4, PC_SNOW = 0x8002B114;
 bool RunNative(Core::System& system, CPUState& cpu);
 
+// How much of its own 640 units of width the game shows now: 640 for 4:3, 853.33 for 16:9.
+float PictureWidth();
+
 // Called once per frame on the CPU thread. Keeps the widescreen values in step with the setting.
 void ApplyFrame(const Core::CPUThreadGuard& guard);
 

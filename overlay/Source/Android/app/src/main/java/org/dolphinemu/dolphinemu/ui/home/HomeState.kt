@@ -58,7 +58,7 @@ data class HomeState(
     val edit: EditState? = null,
     val weapons: WeaponState? = null,
     val resolution: Int = 1,
-    val widescreen: Boolean = true,
+    val shape: Int = ScreenShape.WIDE,
     val textures: TextureState = TextureState(),
     val gamepad: String? = null,
     /** The input that triggers each GameCube control, e.g. Z to "R1". */

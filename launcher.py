@@ -248,7 +248,9 @@ class Launcher:
                 "Try OpenGL if the game doesn't start or shows errors with Vulkan."),
             Row("Full screen", "On" if s.fullscreen else "Off", lambda: s.set_video("fullscreen", "false" if s.fullscreen else "true"),
                 "Starts the game in full screen. F11 or Alt+Enter changes it while you play."),
-            switch("Widescreen", "SymphoniaWidescreen", True, "Shows more of the world on a 16:9 screen."),
+            Row("Picture", settings.SHAPES[s.shape], lambda: s.set_shape((s.shape + 1) % len(settings.SHAPES)),
+                "Whole window also fills wider screens, such as 21:9. That part is experimental." if s.shape == 2 else
+                "4:3 is the original. 16:9 shows more of the world."),
             switch("60 fps overworld", "SymphoniaWorld60fps", False, "The original draws the overworld at 30."),
             switch("Background blur", "SymphoniaBlur", True, "The original blurs distant scenery in towns and dungeons."),
             switch("Skip the intro", "SymphoniaSkipIntro", True, "Goes straight to the title screen."),
@@ -287,8 +289,9 @@ class Launcher:
             if self.waiting == i:
                 rows.append(Row(label, "Press...", lambda: None, "Press the new gamepad button or key. Esc keeps the old one.", "gold"))
             else:
-                rows.append(Row(label, key.replace("RETURN", "Enter").capitalize(), lambda i=i: self.wait_for(i), "Select, then press a gamepad button or a key. "
-                                "Each control can have one of each.", pad=pad))
+                rows.append(Row(label, key.replace("RETURN", "Enter").capitalize(), lambda i=i: self.wait_for(i),
+                                "Hold it in battle or in the Tech menu for four more artes." if label == settings.SECOND_ARTES else
+                                "Select, then press a gamepad button or a key. Each control can have one of each.", pad=pad))
         chosen = self.state().get("symbols")
         rows.append(Row("Symbols", glyphs.KINDS.get(chosen, "Automatic"), self.next_symbols,
                         "Whose button symbols to show, here and in the game. Display can turn them off in the game."))

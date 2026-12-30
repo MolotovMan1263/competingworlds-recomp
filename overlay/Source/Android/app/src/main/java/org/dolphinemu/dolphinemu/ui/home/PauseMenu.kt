@@ -48,7 +48,7 @@ object Bonuses {
 
 data class PauseState(
     val resolution: Int = 1, val touchButtons: Boolean = false, val showSpeed: Boolean = false,
-    val widescreen: Boolean = true,
+    val shape: Int = ScreenShape.WIDE,
     val smoothWorld: Boolean = false,
     /** See [Bonuses]. Null when no game has been started or loaded yet. */
     val bonuses: Int? = null,
@@ -72,7 +72,7 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
     interface Actions {
         fun resume()
         fun setResolution(scale: Int)
-        fun setWidescreen(wide: Boolean)
+        fun setShape(shape: Int)
         fun setSmoothWorld(smooth: Boolean)
         fun setFrameDoubling(on: Boolean) = Unit
         fun setBonuses(bonuses: Int)
@@ -205,7 +205,7 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
         entry("resolution", "Resolution", "${state.resolution}x") {
             actions.setResolution(if (state.resolution >= 4) 1 else state.resolution + 1)
         }
-        entry("wide", "Widescreen", state.widescreen) { actions.setWidescreen(!state.widescreen) }
+        entry("shape", "Picture", ScreenShape.name(state.shape)) { actions.setShape(ScreenShape.next(state.shape)) }
         entry("smooth", "60 fps overworld", state.smoothWorld) { actions.setSmoothWorld(!state.smoothWorld) }
         state.frameDoubling?.let { on -> entry("double", "120 fps (beta)", on) { actions.setFrameDoubling(!on) } }
         entry("blur", "Background blur", state.blur) { actions.setBlur(!state.blur) }
@@ -310,6 +310,7 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
         "fast" -> if (FastForward.usesL1) "3x speed. In the game, hold ${Symbols.shown(context).word("L1")}, or tap it to switch." else "3x speed."
         "cheats" -> "HP, TP, saving anywhere, affection and more."
         "display" -> "Resolution, widescreen, 60 fps, touch buttons and more."
+        "shape" -> "Whole screen is experimental on screens wider than 16:9."
         "quicksave" -> "Keeps this exact moment." + quickButton(KeyEvent.KEYCODE_BUTTON_THUMBL, "L3") + " Save in the game too."
         "quickload" -> if (state.quickSaved == null) "There is no quick save yet."
         else "Goes back to your quick save." + quickButton(KeyEvent.KEYCODE_BUTTON_THUMBR, "R3")
@@ -369,7 +370,7 @@ class PauseFragment : Fragment(), PauseView.Actions {
                 IntSetting.GFX_EFB_SCALE.int,
                 BooleanSetting.MAIN_SHOW_INPUT_OVERLAY.boolean,
                 BooleanSetting.GFX_SHOW_SPEED.boolean,
-                BooleanSetting.SYMPHONIA_WIDESCREEN.boolean,
+                ScreenShape.read(),
                 BooleanSetting.SYMPHONIA_WORLD_60FPS.boolean,
                 NativeLibrary.GetSymphoniaBonuses().takeIf { it >= 0 },
                 game.lowerScreen.takeIf { it.available }?.enabled,
@@ -398,8 +399,8 @@ class PauseFragment : Fragment(), PauseView.Actions {
     override fun setResolution(scale: Int) =
         save { IntSetting.GFX_EFB_SCALE.setInt(NativeConfig.LAYER_BASE_OR_CURRENT, scale) }
 
-    override fun setWidescreen(wide: Boolean) =
-        save { BooleanSetting.SYMPHONIA_WIDESCREEN.setBoolean(NativeConfig.LAYER_BASE_OR_CURRENT, wide) }
+    override fun setShape(shape: Int) =
+        save { ScreenShape.write(NativeConfig.LAYER_BASE_OR_CURRENT, shape) }
 
     override fun setSmoothWorld(smooth: Boolean) =
         save { BooleanSetting.SYMPHONIA_WORLD_60FPS.setBoolean(NativeConfig.LAYER_BASE_OR_CURRENT, smooth) }

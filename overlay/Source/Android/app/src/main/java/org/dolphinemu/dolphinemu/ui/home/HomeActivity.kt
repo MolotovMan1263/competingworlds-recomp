@@ -223,7 +223,7 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
                 },
                 weapons = weapons,
                 resolution = IntSetting.GFX_EFB_SCALE.int,
-                widescreen = BooleanSetting.SYMPHONIA_WIDESCREEN.boolean,
+                shape = ScreenShape.read(),
                 textures = textures.copy(on = BooleanSetting.GFX_HIRES_TEXTURES.boolean),
                 gamepad = Symbols.gamepad()?.name,
                 symbols = Symbols.chosen(this),
@@ -308,8 +308,8 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
     override fun setResolution(scale: Int) =
         save { IntSetting.GFX_EFB_SCALE.setInt(NativeConfig.LAYER_BASE, scale) }
 
-    override fun setWidescreen(wide: Boolean) =
-        save { BooleanSetting.SYMPHONIA_WIDESCREEN.setBoolean(NativeConfig.LAYER_BASE, wide) }
+    override fun setShape(shape: Int) =
+        save { ScreenShape.write(NativeConfig.LAYER_BASE, shape) }
 
     override fun choosePack() = whenReady { openPicker { pickPack.launch(null) } }
 

@@ -27,7 +27,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
     interface Actions {
         fun play()
         fun setResolution(scale: Int)
-        fun setWidescreen(wide: Boolean)
+        fun setShape(shape: Int)
         fun choosePack() = Unit
         fun setTextures(on: Boolean) = Unit
         fun findPack() = Unit
@@ -383,8 +383,8 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
                 if (chosen) HomeColors.CHOSEN else HomeColors.WHITE
             ) { actions.setResolution(scale) }
         }
-        row(list, "wide", "Widescreen", end = if (state.widescreen) "On" else "Off") {
-            actions.setWidescreen(!state.widescreen)
+        row(list, "shape", "Picture", if (state.shape == ScreenShape.WHOLE) "Experimental on screens wider than 16:9" else "", ScreenShape.name(state.shape)) {
+            actions.setShape(ScreenShape.next(state.shape))
         }
         row(list, "textures", "HD textures", end = if (state.textures.on) "On" else "Off") { show(HomeSection.TEXTURES) }
         info("Higher is sharper but uses more battery. If the game slows down, go lower.")
@@ -429,7 +429,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
                 addView(row, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             }
         }
-        val left = side(listOf(PadControl.L, PadControl.STICK, PadControl.DPAD, PadControl.START))
+        val left = side(listOf(PadControl.L, PadControl.ARTES, PadControl.STICK, PadControl.DPAD, PadControl.START))
         row(left, "touch", "Touch", end = if (state.touchButtons) "On" else "Off") {
             actions.setTouchButtons(!state.touchButtons)
         }

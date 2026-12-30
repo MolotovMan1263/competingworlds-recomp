@@ -32,7 +32,7 @@ class HomeScreenTest {
     private val calls = mutableListOf<String>()
     private val actions = object : HomeView.Actions {
         override fun play() { calls += "play" }
-        override fun setWidescreen(wide: Boolean) { calls += "wide $wide" }
+        override fun setShape(shape: Int) { calls += "shape $shape" }
         override fun setResolution(scale: Int) { calls += "res$scale" }
         override fun choosePack() { calls += "pack" }
         override fun setTextures(on: Boolean) { calls += "textures $on" }
@@ -76,7 +76,7 @@ class HomeScreenTest {
         gamepad = "Odin Controller",
         mapping = mapOf(
             PadControl.A to "A", PadControl.B to "B", PadControl.X to "X", PadControl.Y to "Y",
-            PadControl.Z to "R1", PadControl.START to "Start", PadControl.L to "L2", PadControl.R to "R2",
+            PadControl.Z to "R1", PadControl.ARTES to "L1", PadControl.START to "Start", PadControl.L to "L2", PadControl.R to "R2",
             PadControl.STICK to "Left stick", PadControl.C_STICK to "Right stick",
             PadControl.DPAD to MappingText.describe("`Axis 16-`|`Up`")
         ),
@@ -272,6 +272,7 @@ class HomeScreenTest {
         val said = mutableListOf<String>()
         var result = 0
         QuickSave.background = { it() }
+        SecondArtes.takes = { false }
         QuickSave.save = { result }
         QuickSave.load = { result }
         val l3 = android.view.KeyEvent.KEYCODE_BUTTON_THUMBL
@@ -308,6 +309,7 @@ class HomeScreenTest {
         QuickSave.load { said += it }
         assertEquals(2, waiting.size)
         QuickSave.background = { it() }
+        SecondArtes.takes = { false }
         waiting[1](); wait(10)
         QuickSave.setUses(l3, false)
         assertFalse(key(0, l3))
@@ -325,7 +327,7 @@ class HomeScreenTest {
         val view = PauseView(activity, object : PauseView.Actions {
             override fun resume() { seen += "resume" }
             override fun setResolution(scale: Int) { seen += "res$scale" }
-            override fun setWidescreen(wide: Boolean) { seen += "wide$wide" }
+            override fun setShape(shape: Int) { seen += "shape$shape" }
             override fun setSmoothWorld(smooth: Boolean) { seen += "smooth$smooth" }
             override fun setFrameDoubling(on: Boolean) { seen += "double$on" }
             override fun setBonuses(bonuses: Int) { seen += "bonus$bonuses" }
@@ -471,6 +473,8 @@ class HomeScreenTest {
         val speeds = mutableListOf<Float>()
         FastForward.setSpeed = { speeds += it }
         FastForward.usesL1 = true
+        var artes = false
+        SecondArtes.takes = { artes && it == "Button L1" }
         fun key(action: Int, time: Long, repeat: Int = 0) = FastForward.takeKey(
             android.view.KeyEvent(0, time, action, android.view.KeyEvent.KEYCODE_BUTTON_L1, repeat)
         )
@@ -490,6 +494,19 @@ class HomeScreenTest {
         assertFalse(FastForward.active)
         key(1, 5100)
         assertFalse(FastForward.active)
+        // The game gets it while it shows the second set of artes, and also the end of a press that began then.
+        speeds.clear()
+        artes = true
+        assertFalse(key(0, 5500))
+        artes = false
+        assertFalse(key(0, 5600, 1) || key(1, 5700))
+        assertTrue(speeds.isEmpty())
+        assertTrue(key(0, 5800))
+        artes = true
+        assertTrue(key(1, 5900))
+        assertTrue(FastForward.active)
+        FastForward.lock(false)
+        artes = false
         FastForward.usesL1 = false
         assertFalse(key(0, 6000))
         FastForward.usesL1 = true
@@ -866,7 +883,7 @@ class HomeScreenTest {
         activity.actionBar?.hide()
         val view = LowerView(activity, object : LowerView.Actions {
             override fun setResolution(scale: Int) { seen += "res$scale" }
-            override fun setWidescreen(wide: Boolean) { seen += "wide$wide" }
+            override fun setShape(shape: Int) { seen += "shape$shape" }
             override fun setSmoothWorld(smooth: Boolean) { seen += "smooth$smooth" }
             override fun setShowSpeed(shown: Boolean) { seen += "speed$shown" }
             override fun setBonuses(bonuses: Int) { seen += "bonus$bonuses" }
@@ -915,10 +932,10 @@ class HomeScreenTest {
         view.render(battle, settings)
         view.findViewWithTag<View>("tab-Settings").performClick()
         shot("12-lower-settings")
-        for (tag in listOf("resolution", "wide", "smooth", "speed", "exp", "grade")) {
+        for (tag in listOf("resolution", "shape", "smooth", "speed", "exp", "grade")) {
             view.findViewWithTag<View>(tag).performClick()
         }
-        assertEquals(listOf("res4", "widefalse", "smoothtrue", "speedtrue", "bonus64", "bonus${0x50 or Bonuses.GRADE}"), seen)
+        assertEquals(listOf("res4", "shape2", "smoothtrue", "speedtrue", "bonus64", "bonus${0x50 or Bonuses.GRADE}"), seen)
         seen.clear()
         view.findViewWithTag<View>("tab-Cheats").performClick()
         view.render(battle, settings.copy(cheats = Cheats.HP, fastForward = true))
