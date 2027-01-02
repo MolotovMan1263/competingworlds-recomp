@@ -75,6 +75,11 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
         if (uri != null) whenReady { readPack(uri) }
     }
 
+    private var turnExtrasOn = false
+    private val pickExtras = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) whenReady { readExtras(uri) }
+    }
+
     /** Opened from the pause menu to show one screen, so going back returns to the game. */
     private val singleScreen: HomeSection? by lazy {
         intent.getStringExtra(EXTRA_SCREEN)?.let { name -> HomeSection.entries.firstOrNull { it.name == name } }
@@ -212,6 +217,10 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
                     !BooleanSetting.SYMPHONIA_JAPANESE_SCENES.boolean -> 2
                     else -> 3
                 },
+                extrasReady = File(DirectoryInitialization.getUserDirectory(), ExtraStories.NAME).exists(),
+                extrasOn = BooleanSetting.SYMPHONIA_EXTRA_STORIES.boolean,
+                outfits = Outfits.read(),
+                extrasComplete = hasAllExtras(),
                 saves = saves,
                 edit = edited?.let { save ->
                     val cooks = SaveWeapons.people.indices.count { SaveItems.mastered(save, it) == SaveItems.RECIPES }
@@ -489,6 +498,50 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
         BooleanSetting.SYMPHONIA_JAPANESE_SCENES.setBoolean(NativeConfig.LAYER_BASE, where >= 3)
     }
 
+    override fun setExtras(on: Boolean) = save { BooleanSetting.SYMPHONIA_EXTRA_STORIES.setBoolean(NativeConfig.LAYER_BASE, on) }
+
+    private fun hasAllExtras() = ExtraStories.isComplete(File(DirectoryInitialization.getUserDirectory()))
+
+    override fun openOutfits() {
+        val now = Outfits.read()
+        // What was chosen can still be taken back without the file.
+        if (now.all { it == 0 } && !hasAllExtras()) {
+            return say("This file is from an older version. Make it again with the new PC launcher.")
+        }
+        val names = listOf("Everyone") + SaveWeapons.people.mapIndexed { who, name -> "$name: ${Outfits.names[now[who]]}" }
+        choose("Outfits", names) { i ->
+            val who = i - 1
+            val choices = Outfits.choices(who)
+            choose(if (i == 0) "Everyone's outfit" else "${SaveWeapons.people[who]}'s outfit", choices.map { Outfits.names[it] },
+                if (i == 0) choices.indexOfFirst { Outfits.wear(now, who, it) == now } else choices.indexOf(now[who]), ::openOutfits) { chosen ->
+                save { Outfits.write(Outfits.wear(now, who, choices[chosen])) }
+                openOutfits()
+            }
+        }
+    }
+
+    override fun chooseExtras(turnOn: Boolean) {
+        turnExtrasOn = turnOn
+        // The running game has the old file open.
+        if (NativeLibrary.IsRunning()) return say("Exit the game first.")
+        whenReady { openPicker { pickExtras.launch(arrayOf("*/*")) } }
+    }
+
+    private fun readExtras(uri: Uri) {
+        val folder = File(DirectoryInitialization.getUserDirectory())
+        lifecycleScope.launch {
+            val problem = withContext(Dispatchers.IO) {
+                runCatching {
+                    checkNotNull(contentResolver.openInputStream(uri)) { "No access to this file." }
+                        .use { ExtraStories.install(it, folder) }
+                }.exceptionOrNull()
+            }
+            if (problem == null) return@launch if (turnExtrasOn) setExtras(true) else refresh()
+            MaterialAlertDialogBuilder(this@HomeActivity).setTitle("Can't use this file")
+                .setMessage(problem.message ?: "It couldn't be read.").setPositiveButton("OK", null).show()
+        }
+    }
+
     override fun setShowSpeed(shown: Boolean) = save {
         BooleanSetting.GFX_SHOW_SPEED.setBoolean(NativeConfig.LAYER_BASE, shown)
         BooleanSetting.GFX_SHOW_FPS.setBoolean(NativeConfig.LAYER_BASE, shown)
@@ -747,7 +800,7 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
             when (i) {
                 0 -> changeSave({
                     openTechs()
-                    say("Techs from the story, such as summons, aren't included.")
+                    say("Techs from the story, such as summons, and from the Steam extras aren't included.")
                 }) { SaveItems.teachAll(it, people.indices) }
                 people.size + 1 -> openMystic()
                 else -> openTechs(i - 1)
@@ -760,12 +813,16 @@ class HomeActivity : AppCompatActivity(), MainView, HomeView.Actions {
         val techs = SaveItems.techs[who]
         val names = techs.map {
             val type = when (it.kind) { "T" -> ", Technical"; "S" -> ", Strike"; else -> "" }
-            "${it.name}: ${if (SaveItems.knows(save, it)) "learned" else "not learned"} (${if (it.level == 0) "story" else "level ${it.level}$type"})"
+            val from = if (it.kind == "+") "later versions" else if (it.kind == "P") "Steam extras" else if (it.level == 0) "story" else "level ${it.level}$type"
+            "${it.name}: ${if (SaveItems.knows(save, it)) "learned" else "not learned"} ($from)"
         }
         choose("${SaveWeapons.people[who]}'s techs", listOf("Learn all") + names, back = ::openTechs) { i ->
-            changeSave({ openTechs(who) }) {
-                if (i == 0) SaveItems.teachAll(it, listOf(who)) else SaveItems.setTech(it, techs[i - 1], !SaveItems.knows(save, techs[i - 1]))
-            }
+            val tech = techs.getOrNull(i - 1)
+            val on = tech != null && !SaveItems.knows(save, tech)
+            changeSave({
+                openTechs(who)
+                if (on && tech?.kind == "P" && !hasAllExtras()) say("Until you choose the file under Discs > Steam extras, it acts like a similar tech.")
+            }) { if (tech == null) SaveItems.teachAll(it, listOf(who)) else SaveItems.setTech(it, tech, on) }
         }
     }
 

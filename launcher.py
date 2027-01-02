@@ -6,6 +6,7 @@
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -18,7 +19,7 @@ from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from recomp import KIT, VERSION, default_work, glyphs, hdpack, items, look, read_state, saves, settings, weapons, write_state  # noqa: E402
+from recomp import KIT, VERSION, default_work, extras, glyphs, hdpack, items, look, read_state, saves, settings, weapons, write_state  # noqa: E402
 from recomp.disc import Disc, DiscError, check_japanese  # noqa: E402
 from recomp.gamepad import Gamepad  # noqa: E402
 
@@ -36,13 +37,15 @@ KEYS = {"Up": "UP", "Down": "DOWN", "Left": "LEFT", "Right": "RIGHT", "Return": 
         "period": "PERIOD", "slash": "SLASH", "semicolon": "SEMICOLON", "minus": "MINUS", "equal": "EQUALS",
         "bracketleft": "LBRACKET", "bracketright": "RBRACKET", "apostrophe": "APOSTROPHE", "backslash": "BACKSLASH",
         "Insert": "INSERT", "Delete": "DELETE", "Home": "HOME", "End": "END", "Prior": "PRIOR", "Next": "NEXT"}
+OUTFITS = "Normal", "PS2 version", "Other Tales", "PS2, after its scene"  # the setting's values
+FROM_SCENE, NO_SCENE = 3, 3  # the last of these, and the place of Raine, whose scene isn't there
 LONGEST = 12  # entries in a column, before a list gets pages
 # Where Back leads from pages that aren't opened from the home screen.
-BACK = {"textures": "display", "slot": "saves", "edit": "slot", "weapons": "edit", "weapon": "weapons", "power": "weapon", "gear": "edit",
+BACK = {"textures": "display", "extras": "discs", "outfits": "extras", "slot": "saves", "edit": "slot", "weapons": "edit", "weapon": "weapons", "power": "weapon", "gear": "edit",
         "worn": "gear", "piece": "worn", "items": "edit", "kind": "items", "affection": "edit", "cooking": "edit", "titles": "edit", "title": "titles", "levels": "edit",
         "techs": "edit", "tech": "techs", "mystic": "techs",
         "ex": "edit"}
-EDITS = {"number", *BACK} - {"textures", "slot"}  # pages that need the save in the open slot
+EDITS = {"number", *BACK} - {"textures", "extras", "outfits", "slot"}  # pages that need the save in the open slot
 PAD_COMMANDS = {"Button A": "act", "Button B": "back", "Pad N": "up", "Pad S": "down", "Pad W": "left", "Pad E": "right",
                 "Left Y+": "up", "Left Y-": "down", "Left X-": "left", "Left X+": "right"}
 KEY_COMMANDS = {"Return": "act", "space": "act", "Escape": "back", "BackSpace": "back"}
@@ -135,6 +138,7 @@ class Launcher:
         self.pad, self.held, self.pad_shown = Gamepad(), set(), None
         self.pad.start(self.runtime)
         self.pack, self.looking = None, False  # number of textures in the chosen pack, once counted
+        self.reading = False  # the scenes from Steam
         self.later = []  # results from other threads, handled in tick()
         self.closed = False
         root.title("Competing Worlds")
@@ -228,7 +232,69 @@ class Launcher:
                         "In skits, which are silent in this version, also in battles, or also in story scenes. Movies stay English."))
         rows.append(Row("Japanese disc", "The file is gone" if gone else name if discs else "Not chosen", self.choose_japanese,
                         "Of the Japanese GameCube version. One is enough for skits and battles. Each has the story scenes of its half.", "red" if gone else "teal"))
+        rows.append(Row("Steam extras", "On" if self.extra_scenes or any(self.outfits) else "Off", lambda: self.go("extras"),
+                        "Experimental: story scenes and outfits of later versions, from your own Steam copy."))
         return "Discs", rows
+
+    @property
+    def extras_file(self):
+        return self.work / "user" / extras.NAME
+
+    @property
+    def extra_scenes(self):
+        return self.settings.switch("SymphoniaExtraStories", False)
+
+    def page_extras(self):
+        made, whole = extras.usable(self.extras_file), extras.complete(self.extras_file)
+        worn = sum(map(bool, self.outfits))
+        return "Steam extras", [
+            Row("Extra scenes", "On" if self.extra_scenes else "Off", None if self.reading else self.switch_extras,
+                "About 40 extra scenes, most of them late in the game. Saves work with and without them."),
+            Row("Outfits", f"{worn} chosen" if worn else "Normal", None if self.reading else self.open_outfits,
+                "Two more outfits for everyone." if whole else "Two more outfits for everyone. This reads the Steam version first."),
+            Row("Steam version", "Reading..." if self.reading else "Ready" if whole else "Read it again" if made else "Not read yet",
+                None if self.reading else self.choose_steam,
+                "Reads everything again. Nothing in Steam's folder is changed." if whole else
+                "Tales of Symphonia has to be installed in Steam. Its files are only read."),
+            Row("For a handheld", "Save a copy" if made else "-", self.save_extras if made and not self.reading else None,
+                "Saves the file with the scenes, outfits and techs. Copy it over and choose it there, under Discs. It is for you only.")]
+
+    @property
+    def outfits(self):
+        """What everyone wears, as places in OUTFITS. The setting has two bits for each."""
+        chosen = self.settings.number("SymphoniaOutfits", 0)
+        return [chosen >> 2 * who & 3 for who in range(len(items.PEOPLE))]
+
+    def wear(self, who, outfit):
+        """who is None for everyone."""
+        now = self.outfits
+        for one in range(len(now)) if who is None else [who]:
+            now[one] = 0 if outfit == FROM_SCENE and one == NO_SCENE else outfit
+        self.settings.set_number("SymphoniaOutfits", sum(one << 2 * place for place, one in enumerate(now)))
+
+    def open_outfits(self):
+        if extras.complete(self.extras_file):
+            self.go("outfits")
+        elif self.game:
+            self.message = "Close the game first."
+        else:
+            self.choose_steam(lambda: self.go("outfits") if self.page == "extras" else None)
+
+    def page_outfits(self):
+        now = self.outfits
+        hints = ("The normal clothes, or those of the title, as always.", "From the PlayStation 2 version.",
+                 "Based on characters from other Tales games.", "From the PlayStation 2 version, once the extra scene that belongs to it was seen.")
+
+        def row(name, who, outfit):
+            order = [one for one in (0, 1, FROM_SCENE, 2) if who != NO_SCENE or one != FROM_SCENE]
+            following = order[(order.index(outfit) + 1) % len(order)] if outfit in order else 0
+            return Row(name, OUTFITS[outfit] if outfit is not None else "Mixed", lambda: self.wear(who, following),
+                       hints[outfit] if outfit is not None else "Sets the same for all nine.", "gold" if outfit else "teal")
+        others = {outfit for who, outfit in enumerate(now) if who != NO_SCENE}
+        shared = others.pop() if len(others) == 1 else None
+        if shared is not None and now[NO_SCENE] != (0 if shared == FROM_SCENE else shared):
+            shared = None
+        return "Outfits", [row("Everyone", None, shared), *(row(person, who, now[who]) for who, person in enumerate(items.PEOPLE))]
 
     def page_display(self):
         s = self.settings
@@ -483,21 +549,24 @@ class Launcher:
         data = self.save_data()
         return f"Techs in slot {self.slot}", [
             Row("Everyone", act=lambda: self.change(lambda now: items.teach_all(now, range(9)), "Everyone knows all techs that take a level."),
-                hint="Teaches everyone all of their techs, except for the ones that the story gives."),
+                hint="Teaches everyone all of their techs, except for the ones from the story or from the Steam extras."),
             *(Row(person, f"{self.known(data, who)} of {len(items.TECHS[who])}", lambda who=who: self.open_techs(who), "Choose which techs this character knows.")
               for who, person in enumerate(items.PEOPLE)),
             Row("Mystic artes", f"{sum(items.mystic(data, who) for who in items.MYSTIC)} of {len(items.MYSTIC)} on", lambda: self.go("mystic"),
                 "Puts the hidden artes into the game's Tech menu, where you can choose a button for them.")]
 
     def page_tech(self):
-        data, who = self.save_data(), self.who
+        data, who, made = self.save_data(), self.who, extras.complete(self.extras_file)
         person = items.PEOPLE[who]
         rows = [Row("Learn all", act=lambda: self.change(lambda now: items.teach_all(now, [who]), f"{person} knows all techs that take a level."),
-                    hint="All except for the ones that the story gives.")]
+                    hint="All except for the ones from the story or from the Steam extras.")]
         for place, tech in items.TECHS[who].items():
             on = items.knows(data, who, place)
             kind = {"T": "Technical type. ", "S": "Strike type. "}.get(tech.kind, "")
-            when = f"Normally from level {tech.level}." if tech.level else "Normally comes with the story."
+            when = ("Only later versions teach it. " if tech.kind == "+" else
+                    "Ready: it comes from your Steam version." if tech.kind == "P" and made else
+                    "First select Discs > Steam extras > Steam version. Without that, it acts like a similar tech." if tech.kind == "P" else f"Normally from level {tech.level}." if tech.level else
+                    "Normally comes with the story.")
             rows.append(Row(tech.name, "Learned" if on else "", lambda place=place, on=on, tech=tech: self.change(
                 lambda now: items.set_tech(now, who, place, not on), f"{person} {'forgot' if on else 'learned'} {tech.name}."),
                 kind + when + (" Forgetting it also takes it off its buttons." if on else ""), "gold" if on else "teal"))
@@ -610,6 +679,7 @@ class Launcher:
             bit("Infinite HP", settings.CHEAT_HP, "One huge hit can still knock someone out."),
             bit("Infinite TP", settings.CHEAT_TP, "Artes are free."),
             bit("Full Unison gauge", settings.UNISON, "Unison Attack is always ready."),
+            bit("Faster Unison gauge", settings.FAST_UNISON, "Fills after 150 hits instead of 200, like in later versions."),
             bit("Save anywhere", settings.SAVE_ANYWHERE, "Use a spare slot: saving in an odd place could get you stuck."),
             Row("Enemies", settings.ENEMIES[place][1], lambda: s.set_number("SymphoniaCheats", (now & ~mask) | following),
                 "How often you meet enemies, like Holy and Dark Bottles.")]
@@ -631,7 +701,7 @@ class Launcher:
             self.at = {"weapon": self.who, "power": len(weapons.KINDS[self.who]), "worn": self.who, "piece": self.place,
                        "kind": kinds.index(self.kind) if self.kind in kinds else 0, "edit": 2,
                        "gear": 1, "items": 2, "affection": 5, "cooking": 6, "titles": 7, "title": self.who + 1,
-                       "levels": 8, "techs": 9, "tech": self.who + 1, "mystic": 10, "ex": 10}.get(left, 0)
+                       "levels": 8, "techs": 9, "tech": self.who + 1, "mystic": 10, "ex": 10, "extras": 5, "outfits": 1}.get(left, 0)
             if left == "number":
                 self.at = self.came_from
             self.draw()
@@ -735,6 +805,59 @@ class Launcher:
         self.set_japanese(self.japanese_found | {number: str(Path(path).resolve())})
         self.set_voices(max(self.voices, 1))
         self.message = self.message or "Ready. You hear the voices the next time you play."
+
+    def switch_extras(self):
+        if self.game:
+            self.message = "Close the game first. It would overwrite your changes."
+        elif self.extra_scenes or extras.usable(self.extras_file):
+            self.settings.set_switch("SymphoniaExtraStories", not self.extra_scenes)
+            self.message = ""
+        else:
+            self.choose_steam(lambda: self.settings.set_switch("SymphoniaExtraStories", True))
+
+    def choose_steam(self, then=None):
+        """Makes the file with the scenes, outfits and artes, and then does what it was made for. Steam's folder is found by itself if it is in one of Steam's libraries."""
+        if self.game or self.build:
+            self.message = "Close the game first." if self.game else "Wait until the build is done, or stop it."
+            return
+        if not (self.work / "game/disc1/files").is_dir():
+            self.message = "Build the game first."
+            return
+        folder = extras.find_steam()
+        if not folder:
+            folder = filedialog.askdirectory(parent=self.root, title="Choose Steam's folder of Tales of Symphonia", mustexist=True)
+        if folder:
+            self.take_steam(folder, then)
+
+    def take_steam(self, folder, then=None):
+        if not extras.is_steam(folder):
+            self.message = "This isn't the folder of Tales of Symphonia from Steam."
+            return
+        if self.reading:
+            return
+        self.reading, self.message = True, "Reading the scenes, outfits and techs. This takes less than a minute."
+
+        def finish(problem):
+            self.reading = False
+            if then and not problem:
+                then()
+            self.message = problem or "Ready. What you turn on is there the next time you play."
+
+        def run():
+            problem = ""
+            try:
+                extras.make(folder, self.work / "game/disc1/files", self.extras_file)
+            except (extras.ExtraError, OSError) as reason:
+                problem = str(reason)
+            self.later.append(lambda: finish(problem))
+        threading.Thread(target=run, daemon=True).start()
+
+    def save_extras(self):
+        path = filedialog.asksaveasfilename(parent=self.root, title="Save the Steam extras for a handheld", initialfile=extras.NAME,
+                                            defaultextension=".dat", filetypes=[("Extra story scenes", "*.dat")])
+        if path and Path(path).resolve() != self.extras_file.resolve():
+            shutil.copyfile(self.extras_file, path)
+            self.message = "Saved. Choose it in the app on your handheld, under Discs."
 
     def choose(self, number):
         if self.build:
@@ -876,6 +999,9 @@ class Launcher:
     def play(self):
         if self.build:
             self.message = "Wait until the build is done, or stop it."
+            return
+        if self.reading:
+            self.message = "Wait until the scenes are read."
             return
         if self.discs[2] and not Path(self.discs[2]).exists() and not self.gone:
             self.gone = True

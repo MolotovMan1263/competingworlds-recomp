@@ -164,6 +164,8 @@ object SaveItems {
     /**
      * [place] is where it is in the game's list of this character's artes. [level] is what it takes, or 0 when the story gives it.
      * [kind] is T or S for the two types that a tech can grow into, and * when it is learned at that level by itself.
+     * With + it is complete on the disc, but only later versions teach it. Inspect Eye isn't in the game's list, so the runtime adds it there.
+     * P needs the Steam extras for what it does in battle.
      */
     class Tech(val who: Int, val place: Int, val arte: Int, val name: String, val level: Int, val kind: String)
 
@@ -172,7 +174,7 @@ object SaveItems {
 1 Demon Fang 1*|2 Double Demon Fang 16T|4 Fierce Demon Fang 16S|3 Demonic Chaos 50T|5 Demonic Circle 50S|6 Tiger Blade 9*|
 7 Tiger Rage 27T|8 Heavy Tiger Blade 27S|9 Twin Tiger Blade 54S|10 Sonic Thrust 4*|11 Hurricane Thrust 18T|12 Super Sonic Thrust 18S|
 13 Sword Rain 7*|14 Sword Rain: Alpha 21T|16 Sonic Sword Rain 21S|15 Sword Rain: Beta 58T|17 Tempest 11*|18 Omega Tempest 24T|
-19 Psi Tempest 24S|20 Beast 14*|21 Raging Beast 30T|22 Hunting Beast 30S|29 Rising Falcon 40*|-|-|-|24 Demonic Thrust 32|
+19 Psi Tempest 24S|20 Beast 14*|21 Raging Beast 30T|22 Hunting Beast 30S|29 Rising Falcon 40*|30 Final Justice 0P|-|-|24 Demonic Thrust 32|
 23 Demonic Tiger Blade 35|26 Tempest Thrust 38|27 Tempest Beast 41|25 Raining Tiger Blade 44|28 Beast Sword Rain 47|34 Guardian 0
 #
 35 Ray Thrust 1*|36 Dual Ray Thrust 15T|37 Triple Ray Thrust 36T|38 Ray Satellite 15S|39 Triple Ray Satellite 36S|40 Pow Hammer 8*|
@@ -189,7 +191,7 @@ object SaveItems {
 98 First Aid 1*|100 Heal 26S|119 Cure 42S|99 Nurse 26T|120 Healing Circle 42T|122 Revitalize 50T|121 Resurrection 0|123 Revive 50S|
 101 Recover 12*|102 Purify 32T|103 Restore 32S|104 Dispel 16*|105 Nullify 38T|106 Anti-Magic 38S|107 Sharpness 14*|108 Acuteness 35T|
 109 Keenness 35S|110 Barrier 10*|111 Field Barrier 29T|112 Permaguard 29S|116 Charge 8*|113 Photon 18*|114 Ray 46T|115 Holy Lance 46S|-|-|
-203 Force Field 0
+203 Force Field 0|-|-|225 Inspect Eye 20+
 #
 125 Pyre Seal 1*|126 Power Seal 1*|127 Power Seal Pinion 37T|128 Power Seal Absolute 37S|129 Serpent Seal 34*|130 Serpent Seal Pinion 52T|
 131 S. Seal Absolute 52S|132 Mirage Seal 26*|133 Mirage Seal Pinion 44T|134 M. Seal Absolute 44S|135 Life Seal 22*|136 Spirit Seal 30*|
@@ -203,7 +205,7 @@ object SaveItems {
 212 Super Sonic Thrust 28S|145 Light Spear 23*|146 Victory Light Spear 43T|147 Light Spear Cannon 43S|148 Hell Pyre 40|
 149 Lightning Blade 37|151 S. Lightning Blade 52|150 Demon Spear 49|-|-|34 Guardian 0|213 Fire Ball 1*|214 Eruption 31*|215 Wind Blade 8*|
 216 Air Thrust 18*|217 Stone Blast 10*|218 Grave 34*|219 Lightning 12*|220 Thunder Blade 21*|221 First Aid 1*|117 Healing Stream 46|
-118 Healing Wind 26|-|58 Judgment 0
+118 Healing Wind 26|-|58 Judgment 0+
 #
 154 Destruction 1*|155 Deadly Destruction 39T|156 Infinite Destruction 56T|157 Fiery Destruction 39S|-|159 Punishment 25*|
 160 Dual Punishment 36T|161 Rising Punishment 44T|162 Finality Punishment 36S|163 Infliction 1*|164 Dual Infliction 33T|
@@ -212,8 +214,8 @@ object SaveItems {
 #
 192 Healer 39*|193 Chi Healer 52T|194 Grand Healer 52S|176 Crescent Moon 1*|177 Spin Kick 1*|178 Triple Kick 38*|179 Wolverine 60*|-|-|
 182 Swallow Kick 31*|183 Swallow Dance 40T|184 Dragon Dance 40S|185 Eagle Dive 1*|186 Eagle Rage 43T|187 Eagle Fall 43S|
-188 Rising Dragon 34*|189 Dragon Fury 46T|190 Dragon Rage 46S|191 Heaven's Charge 49*|195 Triple Rage Kick 55|-|
-197 Crescent Dark Moon 57*|-|-|-|201 Mirage 1*|206 Bastion 0
+188 Rising Dragon 34*|189 Dragon Fury 46T|190 Dragon Rage 46S|191 Heaven's Charge 49*|195 Triple Rage Kick 55|196 Dragon Strike 0P|
+197 Crescent Dark Moon 57*|198 Heaven Rising 0P|-|-|201 Mirage 1*|206 Bastion 0
 #
 207 Demon Fang 1*|208 Double Demon Fang 15T|209 Fierce Demon Fang 15S|210 Sonic Thrust 5*|211 Hurricane Thrust 28T|
 212 Super Sonic Thrust 28S|145 Light Spear 23*|146 Victory Light Spear 43T|147 Light Spear Cannon 43S|148 Hell Pyre 40|
@@ -222,7 +224,7 @@ object SaveItems {
 118 Healing Wind 26|-|252 Judgment 0
 """.split("#").mapIndexed { who, rows ->
         rows.trim().replace("\n", "").split("|").mapIndexedNotNull { place, row ->
-            Regex("""(\d+) (.+) (\d+)([*TS]?)""").matchEntire(row)?.destructured?.let { (arte, name, level, kind) ->
+            Regex("""(\d+) (.+) (\d+)([*TS+P]?)""").matchEntire(row)?.destructured?.let { (arte, name, level, kind) ->
                 Tech(who, place, arte.toInt(), name, level.toInt(), kind)
             }
         }

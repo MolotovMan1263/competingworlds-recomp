@@ -12,7 +12,7 @@ RESOLUTIONS = [("640x528", "Original"), ("1280x720", "2x (720p)"), ("1920x1080",
 TENSION, COMBO, HALF, DOUBLE, TEN, GRADE, ITEMS = 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x10000
 EXP = [(0, "Normal"), (DOUBLE, "2x"), (TEN | HALF, "5x"), (TEN, "10x"), (HALF, "Half")]
 EXP_MASK = HALF | DOUBLE | TEN
-CHEAT_HP, CHEAT_TP, FEW, MANY, SAVE_ANYWHERE, UNISON = 0x01, 0x02, 0x10, 0x20, 0x40, 0x80
+CHEAT_HP, CHEAT_TP, FAST_UNISON, FEW, MANY, SAVE_ANYWHERE, UNISON = 0x01, 0x02, 0x04, 0x10, 0x20, 0x40, 0x80
 ENEMIES = [(0, "Normal"), (FEW, "Fewer"), (MANY, "More")]
 
 SECOND_ARTES = "2nd artes"  # not on a real pad: see Core/SymphoniaArtes.h

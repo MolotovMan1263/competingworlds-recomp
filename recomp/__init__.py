@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-VERSION, VERSION_CODE = "1.1.0", 18  # shown in the launchers; raise both for each release
+VERSION, VERSION_CODE = "1.5.0", 20  # shown in the launchers; raise both for each release
 KIT = Path(__file__).resolve().parents[2]
 if not (KIT / "tools/module/version.txt").exists():
     KIT = None

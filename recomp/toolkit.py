@@ -14,7 +14,7 @@ HEADERS = ["math.h", "stdatomic.h", "stdbool.h", "stddef.h", "stdint.h", "stdio.
 SOURCES = ["cpu", "cpu_exception", "cpu_interpreter", "cpu_interpreter_table", "cpu_interpreter_float", "cpu_interpreter_integer"]
 # Versions of the toolkit whose game is just as good, so that an update of the app doesn't cost a new build. Empty this when
 # a change to hooks.py, symphonia_lzx.c or the runtime needs one.
-EARLIER = ["d74fd9cb10dcc177"]  # 0.1.0 to 0.5.1, which only took longer to build
+EARLIER = []
 # Paths are relative to the app's work folder. Keep these in step with module-template/CMakeLists.txt. More than half of the
 # compiler's time went into one search for repeated reads from memory, which finds next to nothing in this code: hence -mllvm.
 COMPILE = """--target=aarch64-linux-android29

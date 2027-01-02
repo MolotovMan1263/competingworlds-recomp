@@ -288,6 +288,7 @@ class PauseView(context: Context, private val actions: Actions) : GameScreen(con
         "hp" -> "The party's HP refills all the time in battle. A huge hit can still knock them out."
         "tp" -> "The party's TP stays full in battle."
         "unison" -> "Unison Attacks are always ready."
+        "fast" -> "The gauge fills after 150 hits instead of 200, like in later versions."
         "save" -> "Save from the game's own menu, away from save points too."
         "enemies" -> "Select to change how often enemies find you."
         "affection" -> "How much everyone likes Lloyd. It shapes some story scenes."

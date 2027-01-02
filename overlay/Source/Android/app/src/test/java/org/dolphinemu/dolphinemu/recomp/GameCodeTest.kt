@@ -86,6 +86,26 @@ class GameCodeTest {
     }
 
     @Test
+    fun buildsOutdatedGamesAgain() {
+        val folder = Files.createTempDirectory("gamecode").toFile()
+        val game = File(folder, "gGQSEAF_recomp.so")
+        fun keeps(built: String, marked: Boolean = false): Boolean {
+            folder.listFiles()!!.forEach { it.delete() }
+            game.writeText("game")
+            game.setLastModified(java.time.Instant.parse(built).toEpochMilli())
+            game.setReadOnly()
+            if (marked) File(folder, "current").createNewFile()
+            DeviceBuild.dropOutdated(folder)
+            return game.exists()
+        }
+        assertFalse(keeps("2026-12-23T01:56:00Z"))
+        assertTrue(keeps("2026-12-30T03:30:00Z"))
+        assertTrue(keeps("2000-01-01T00:00:00Z", marked = true)) // the device's clock is wrong
+        DeviceBuild.dropOutdated(File(folder, "none"))
+        folder.deleteRecursively()
+    }
+
+    @Test
     fun readsTheMaps() {
         assumeTrue(File(work, "compare/hooks.txt").exists())
         val pictures = File(work, "game/disc1").let { game ->

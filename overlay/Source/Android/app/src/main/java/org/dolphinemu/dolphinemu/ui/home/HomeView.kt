@@ -39,6 +39,9 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         fun chooseDiscFolder()
         fun rescanDiscs()
         fun setJapaneseVoices(where: Int) = Unit
+        fun chooseExtras(turnOn: Boolean) = Unit
+        fun openOutfits() = Unit
+        fun setExtras(on: Boolean) = Unit
         fun setShowSpeed(shown: Boolean)
         fun setSkipIntro(skip: Boolean)
         fun setBackgroundShaders(on: Boolean)
@@ -125,6 +128,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         wantedFocus = when {
             section == null -> (from ?: HomeSection.PLAY).name
             from == HomeSection.TEXTURES -> "textures"
+            from == HomeSection.EXTRAS -> "extras"
             else -> null
         }
         screen.removeAllViews()
@@ -138,6 +142,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
         show(
             when (open) {
                 HomeSection.TEXTURES -> HomeSection.RESOLUTION
+                HomeSection.EXTRAS -> HomeSection.DISCS
                 HomeSection.EDIT -> HomeSection.SAVES
                 HomeSection.WEAPONS -> HomeSection.EDIT
                 else -> null
@@ -202,6 +207,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
                 HomeSection.DISCS -> buildDiscs()
                 HomeSection.ADVANCED -> buildAdvanced()
                 HomeSection.TEXTURES -> buildTextures()
+                HomeSection.EXTRAS -> buildExtras()
                 HomeSection.EDIT -> buildEdit()
                 HomeSection.WEAPONS -> buildWeapons()
             }
@@ -497,6 +503,7 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
             if (state.japaneseDiscs.isNotEmpty()) actions.setJapaneseVoices((now + 1) % places.size)
             else if (now != 0) actions.setJapaneseVoices(0)
         }
+        row(list, "extras", "Steam extras", end = if (state.extrasOn || state.outfits.any { it != 0 }) "On" else "Off") { show(HomeSection.EXTRAS) }
         info(
             when {
                 state.otherRegionFound && state.disc1 == null ->
@@ -509,6 +516,23 @@ class HomeView(context: Context, private val actions: Actions) : GameScreen(cont
                 }
                 else -> "Keep all discs in one folder. The game changes discs by itself."
             }
+        )
+    }
+
+    private fun buildExtras() {
+        header("Steam extras")
+        val list = list()
+        row(list, "file", "File", if (!state.extrasReady) "Not chosen" else if (state.extrasComplete) "Ready" else "Older version") { actions.chooseExtras(false) }
+        row(list, "on", "Scenes", "Experimental", if (state.extrasOn) "On" else "Off") {
+            if (state.extrasReady || state.extrasOn) actions.setExtras(!state.extrasOn) else actions.chooseExtras(true)
+        }
+        val worn = state.outfits.count { it != 0 }
+        row(list, "outfits", "Outfits", "Experimental", if (worn == 0) "Normal" else "$worn chosen") {
+            if (state.extrasReady || worn != 0) actions.openOutfits() else actions.chooseExtras(false)
+        }
+        info(
+            if (state.extrasReady) "About 40 extra scenes, most of them late in the game, two more outfits for everyone, and three techs for the save editor. Saves work with and without them."
+            else "Story scenes, outfits and techs from the Steam version. The PC launcher makes the file from your own copy."
         )
     }
 

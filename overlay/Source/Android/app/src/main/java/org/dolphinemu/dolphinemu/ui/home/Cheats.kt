@@ -16,6 +16,7 @@ import java.util.Locale
 object Cheats {
     const val HP = 0x01
     const val TP = 0x02
+    const val FAST_UNISON = 0x04
     const val FEW_ENEMIES = 0x10
     const val MANY_ENEMIES = 0x20
     const val SAVE_ANYWHERE = 0x40
@@ -25,7 +26,8 @@ object Cheats {
     /** The ones that are simply on or off. */
     val switches = listOf(
         Triple("hp", "Infinite HP", HP), Triple("tp", "Infinite TP", TP),
-        Triple("unison", "Full Unison gauge", UNISON), Triple("save", "Save anywhere", SAVE_ANYWHERE)
+        Triple("unison", "Full Unison gauge", UNISON), Triple("fast", "Faster Unison gauge", FAST_UNISON),
+        Triple("save", "Save anywhere", SAVE_ANYWHERE)
     )
 
     fun enemies(cheats: Int) = when (cheats and ENEMIES) {

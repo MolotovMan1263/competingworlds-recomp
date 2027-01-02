@@ -33,7 +33,8 @@
 #include "Core/PowerPC/StaticRecomp/StaticRecompABI.h"
 #include "Core/State.h"
 #include "Core/SymphoniaArtes.h"
-#include "Core/SymphoniaVoices.h"
+#include "Core/SymphoniaFiles.h"
+#include "Core/SymphoniaLaterArtes.h"
 #include "Core/System.h"
 #include "VideoCommon/Present.h"
 
@@ -154,6 +155,8 @@ constexpr u32 MAX_FIGHTERS = 12;
 // the picture and then come in by 32 a frame. The wide places are no whole number of steps away from
 // the original ones, so that a box on its way in never looks like one that waits.
 constexpr u32 BATTLE_POINTER = 0x812C0260;
+constexpr u32 UNISON_GAUGE = 0x15916;  // in 1/16 of what the save keeps
+constexpr s32 UNISON_FULL = 3200;
 constexpr u32 ITEM_BOX = 412 + 156;
 constexpr u32 ITEM_BOX_X = 656, ITEM_BOX_STEP = 8;
 constexpr u32 OTHER_BOXES = 412 + 196;  // two of them, for cooking and EX Skills
@@ -302,6 +305,31 @@ constexpr u32 CHANTS_FOREVER = 0x20;
 constexpr MysticArte MYSTIC_ARTES[] = {{1, 30, 0x8020860C, 0x010400A3},
                                        {2, 36, 0x80208504, 0x004401A3}};
 
+// An arte of Raine's that the disc has complete, but not in her list of artes, where it would be the
+// next one. The save editor can teach it. Without it, the list stays as it is on the disc.
+constexpr u32 RAINE = 3, RAINES_ARTES = 0x80202DC8 + RAINE * 41;  // how many, then their numbers
+constexpr u8 RAINES_ARTE_COUNT = 29, INSPECT_EYE = 225;
+
+void AddInspectEye(const Core::CPUThreadGuard& guard, u32 save)
+{
+  const u64 learned =
+      MMU::HostRead<u64>(guard, save + SAVE_MEMBERS + RAINE * SAVE_MEMBER_SIZE + SAVE_LEARNED);
+  const bool wanted = (learned >> RAINES_ARTE_COUNT & 1) != 0;
+  const u32 place = RAINES_ARTES + 1 + RAINES_ARTE_COUNT;
+  const u8 count = MMU::HostRead<u8>(guard, RAINES_ARTES);
+  const u8 arte = MMU::HostRead<u8>(guard, place);
+  if (wanted && count == RAINES_ARTE_COUNT && arte == 0)
+  {
+    MMU::HostWrite<u8>(guard, INSPECT_EYE, place);
+    MMU::HostWrite<u8>(guard, RAINES_ARTE_COUNT + 1, RAINES_ARTES);
+  }
+  else if (!wanted && count == RAINES_ARTE_COUNT + 1 && arte == INSPECT_EYE)
+  {
+    MMU::HostWrite<u8>(guard, RAINES_ARTE_COUNT, RAINES_ARTES);
+    MMU::HostWrite<u8>(guard, 0, place);
+  }
+}
+
 void FixMysticArtes(const Core::CPUThreadGuard& guard, u32 save)
 {
   for (const MysticArte& arte : MYSTIC_ARTES)
@@ -345,6 +373,37 @@ void MoveWaitingBoxes(const Core::CPUThreadGuard& guard, float shown)
   }
 }
 
+// The save's gauge is only read when a battle begins. This is the one that hits fill.
+void FillUnison(const Core::CPUThreadGuard& guard, u32 cheats, bool in_battle)
+{
+  static s32 s_last = -1;
+  static s32 s_rest = 0;
+  const u32 battle = in_battle ? MMU::HostRead<u32>(guard, BATTLE_POINTER) : 0;
+  if (battle < 0x81200000 || battle >= 0x81700000 ||
+      (cheats & (CHEAT_UNISON | CHEAT_FAST_UNISON)) == 0)
+  {
+    s_last = -1;
+    return;
+  }
+  const s32 before = static_cast<s16>(MMU::HostRead<u16>(guard, battle + UNISON_GAUGE));
+  s32 now = before;
+  if ((cheats & CHEAT_UNISON) != 0)
+  {
+    now = UNISON_FULL;
+  }
+  else if (const s32 gained = now - s_last; s_last >= 0 && gained > 0 && gained <= 320)
+  {
+    // 150 hits instead of 200, as in later versions. The last bit is left to a real hit, because
+    // that is when the game tells the player that the gauge is full.
+    s_rest += gained;
+    now = std::max(now, std::min(now + s_rest / 3, UNISON_FULL - 1));
+    s_rest %= 3;
+  }
+  if (now != before)
+    MMU::HostWrite<u16>(guard, static_cast<u16>(now), battle + UNISON_GAUGE);
+  s_last = now;
+}
+
 void ApplyCheats(const Core::CPUThreadGuard& guard, bool battle_loaded)
 {
   const u32 cheats = static_cast<u32>(Config::Get(Config::SYMPHONIA_CHEATS)) & 0xFF;
@@ -360,6 +419,7 @@ void ApplyCheats(const Core::CPUThreadGuard& guard, bool battle_loaded)
   const u32 ended = before & 0xFF & ~cheats;
   const u16 mode = MMU::HostRead<u16>(guard, GAME_MODE);
   FixMysticArtes(guard, *save);
+  AddInspectEye(guard, *save);
 
   if ((cheats & CHEAT_FEW_ENEMIES) != 0)
     MMU::HostWrite<u8>(guard, 1, *save + SAVE_BOTTLE);
@@ -370,6 +430,7 @@ void ApplyCheats(const Core::CPUThreadGuard& guard, bool battle_loaded)
 
   if ((cheats & CHEAT_UNISON) != 0)
     MMU::HostWrite<u8>(guard, 200, *save + SAVE_UNISON);
+  FillUnison(guard, cheats, battle_loaded && mode == MODE_BATTLE);
 
   // The game uses other values while it saves, so only turn "no" into "yes".
   if (mode == MODE_FIELD || mode == MODE_WORLD)
@@ -465,6 +526,13 @@ bool IsSymphonia()
   return SConfig::GetInstance().GetGameID() == "GQSEAF";
 }
 
+bool HasStoryFlag(const Core::CPUThreadGuard& guard, u32 flag)
+{
+  constexpr u32 SAVE_FLAGS = 3229;
+  const std::optional<u32> save = FindSave(guard);
+  return save && (MMU::HostRead<u8>(guard, *save + SAVE_FLAGS + flag / 8) >> flag % 8 & 1) != 0;
+}
+
 float PictureWidth()
 {
   return s_picture_width;
@@ -497,8 +565,10 @@ void ApplyFrame(const Core::CPUThreadGuard& guard)
   if (MMU::HostRead<u16>(guard, GAME_MODE) == MODE_INTRO)
     MMU::HostWrite<u8>(guard, 1, MOVIE_CAN_SKIP);
   ApplyCheats(guard, battle_loaded);
-  SymphoniaVoices::ApplyFrame(guard);
-  SymphoniaArtes::ApplyFrame(guard, battle_loaded && MMU::HostRead<u16>(guard, GAME_MODE) == MODE_BATTLE);
+  SymphoniaFiles::ApplyFrame(guard);
+  const bool in_battle = battle_loaded && MMU::HostRead<u16>(guard, GAME_MODE) == MODE_BATTLE;
+  SymphoniaArtes::ApplyFrame(guard, in_battle);
+  SymphoniaLaterArtes::ApplyFrame(guard, in_battle);
   static u32 s_frame = 0;
   if (++s_frame % 8 != 0)
     return;

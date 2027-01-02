@@ -31,6 +31,8 @@ Not affiliated with or endorsed by Bandai Namco or Nintendo. All names belong to
 - Press Start to skip any movie, including the narration of a new game
 - Use an HD texture pack that you downloaded
 - Hear the Japanese voices in story scenes, battles and skits, which are silent in the USA version, if you also have the Japanese discs
+- Experimental: story scenes, outfits and three techs that only later versions of the game have, if you also own the Steam version
+- Two artes that later versions teach, and that are on the GameCube discs too: Inspect Eye for Raine and Judgment for Zelos
 - On dual-screen Android devices: a live map, party and enemy HP on the lower screen
 
 On PC the settings are in the launcher, and you change them before you play. On Android they are also in the pause menu.
@@ -93,7 +95,8 @@ Items of the story and story progress can't be edited, because that could break 
 
 **Levels** sets anyone's level from 1 to 250. HP, TP and the other stats change by an average level-up for each level, and the techs that
 come with those levels are learned. **Techs** teaches or takes away single techs. Techs that the story gives are left out of **Learn
-all**, but can be switched on one by one.
+all**, but can be switched on one by one. So is Zelos's **Judgment**. It and Raine's **Inspect Eye** are on the GameCube discs, but only later
+versions teach them to these two. Inspect Eye only shows in the Tech menu of this version of the game.
 
 **Titles** unlocks titles and chooses who wears which. Three of them change the costume (one for Kratos), and most of the others add
 something at each level-up while they are worn. Some scenes give titles, and may play differently if someone already has theirs.
@@ -177,6 +180,75 @@ the device, then choose their folder under **Discs** in the app.
 The launcher draws its own art. The world map is made from your disc. If you prefer the look of the game's
 menus, add `--disc-art` to take the title picture, font and menu art from your disc as well.
 
+## Steam extras: story scenes, outfits and techs (experimental)
+
+The PlayStation 2 version added story scenes and costumes that the GameCube discs don't have. The Steam version has them too, in
+English. If you own it, the launcher can copy them from there into the GameCube game:
+
+- **PC:** install Tales of Symphonia in Steam, then select **Discs > Steam extras > Steam version**. The launcher finds Steam's folder
+  by itself, or asks for it. It only reads from there.
+- **Android:** do that on a PC first and select **For a handheld** there. Copy the file `ExtraStories.dat` to the device and choose it
+  under **Discs > Steam extras > File**.
+
+If the launcher says that the file is from an older version, make it again.
+
+### Techs
+
+Three artes have a name on the GameCube discs, but nothing behind it: Lloyd's **Final Justice** and Regal's **Dragon Strike** and **Heaven
+Rising**. With the extras, they work. Teach them one by one under **Saves > Edit > Techs**, then choose them in the game's **Tech** menu.
+
+- Nobody learns them by levelling up, and **Learn all** leaves them out.
+- They have no voice. The effect of Dragon Strike is put together from parts that the GameCube version has, so it looks different.
+- Without the extras, they act like a similar tech, and the game's Tech menu says so.
+- On a GameCube or in another emulator, the game would stop when someone uses one of them. Forget them in the editor before you take the save there.
+
+### Outfits
+
+Under **Steam extras > Outfits**, choose for each of the nine characters, or for everyone:
+
+- **PS2 version:** the costume that the PlayStation 2 version added.
+- **PS2, after its scene:** the same, but only once the extra scene that belongs to it was seen in this save, as a reward. Turn on **Extra
+  scenes** too. Raine's belongs to the casino, which isn't there, so hers can only be chosen right away.
+- **Other Tales:** the later set, based on characters from other Tales games.
+
+They replace the normal clothes, on the map, in scenes and in battle. The costumes of titles stay as they are. A change shows after the next
+loading screen. Nothing of it is kept in the save.
+
+### Story scenes
+
+The story scenes that are only in the later versions are in, apart from the few listed below. They start by themselves or when you talk to
+somebody. Some depend on who Lloyd gets along with best, so one playthrough doesn't show all of them.
+
+<details>
+<summary>Where to find them (spoilers)</summary>
+
+| Where | What | When |
+|---|---|---|
+| Palmacosta | A new award for the people from the human ranch, and whose name it gets | Early, after the ranch there |
+| Asgard | Linar and Raine study what they found at the mausoleum | Early, after the mausoleum |
+| Iselia, Palmacosta, Asgard and Meltokio | Old books on shelves | From the start. Later ones need the earlier ones |
+| Altamira | A prize at the entrance: the best room of the hotel. Who visits Lloyd depends on who likes him best | After Regal's own story there |
+| Altamira | The amusement park, a play at the beach theater, and Regal and Presea in the gardens | After that night |
+| Luin | Two scenes, the first with Pietro | When the town is rebuilt completely |
+| Altessa's house, then the Renegades' base | Yuan | After Altessa is hurt |
+| A temple, then Meltokio, Sybak, Ozette, Altamira, Mizuho and Altessa's house | A round trip to say goodbye, and a night at the camp | Before the Tower of Salvation |
+| The abbey | Zelos's sister, three short visits | While the Chosen's story goes on |
+| The Isle of Decision, Mizuho | Kuchinawa's charm. Then Kratos and Lloyd, if Kratos is with you | After Sheena's duel |
+| Flanoir | Zelos at the snow sculpture. Another night at the inn with Genis or Presea | Late, after the night that is part of the story |
+| Altamira | An evening with Zelos or Sheena, or Regal's business | Late, with the one from the Flanoir night |
+| Dirk's house | Colette, if she is the one from the Flanoir night | Late |
+| Heimdall, Exire | The mother of the boy from Ymir, and Virginia | Late |
+| The grave at Dirk's house | Lloyd and his mother. The words change with the story | Any time |
+
+</details>
+
+What is missing: the scene in the casino, one at the washtub in Meltokio, the cats' movie viewer, the other new artes, the new mystic artes, unison attacks,
+enemies and dungeon floors. Those need program code that the GameCube discs don't have. Nobody changes clothes during a scene when the text
+says so, and the titles that came with the new costumes aren't given. The scenes have no voices.
+
+Your saves stay normal saves. They work with the scenes on, off, and in versions without them. The file is made from your copies of
+both games, so it is for you only: don't share it.
+
 ## Keep what you build to yourself
 
 The work folder (`C:\tw`) and the finished app contain code and pictures from the game. Don't upload or
@@ -194,6 +266,15 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
 - **Japanese voices:** two skits, a few battles and the first story scene, with quick saves made in the middle of them, on one PC. Skits,
   battles and that story scene also in short sessions on an AYN Thor. The files the game gets for the 7,058 lines in story scenes were compared with the discs. Scenes on
   disc 2, and scenes that go on without a button press, have not been played with them.
+- **Extra story scenes:** each of them was played once or more on one PC, from saves that were moved ahead to the right point. Nobody has
+  reached them by playing the whole game yet, so a scene may start too early, too late or not at all. Only the one with Genis in Flanoir
+  was also tried on a handheld, an AYN Odin 2 Portal.
+- **Outfits from the Steam version:** both sets in towns, on the overworld, in two story scenes and in battles, on both discs, also together with
+  HD textures and Japanese voices. On one PC, in short sessions. On an AYN Odin 2 Portal, only the other Tales set
+  was seen, for a short time. Not in most story scenes.
+- **Final Justice, Dragon Strike and Heaven Rising:** taught in the editor, chosen in the Tech menu, used in battle and in Unison attacks, with
+  and without the Steam extras, on one PC, only against one group of enemies. Also used in battle on an AYN Odin 2 Portal, in short sessions.
+- **Inspect Eye and Judgment:** taught in the editor, chosen in the Tech menu, used in battle, saved and loaded, on one PC.
 - **PC:** story scenes, towns, the overworld, battles, saving and the change to disc 2, in short sessions.
 - **Android:** it builds, and the launcher passes its tests on a PC. It has been played on an AYN Odin 2 Portal and an AYN Thor (8 Gen 2).
 - **Stutter:** on an Odin 2 Portal with the discs on an SD card, a log showed no stops for new shaders any more, which Android now
@@ -203,7 +284,7 @@ share them. The work folder can't be inside this repository, and `.gitignore` bl
   and with L1 on an AYN Odin 2 Portal. Loading them again was checked on the PC. Not with several players yet.
 - **Building on the device:** the app's steps, with the same compiler version, build the whole game on a PC (9 minutes).
   With 0.5.1 it took about 15 minutes on an Odin 2 Portal and under 20 on an AYN Thor. With 0.6.0 it took
-  7 and a half minutes on the Thor. The app writes the time into `build-time.txt` in its folder.
+  7 and a half minutes on the Thor, and with 1.5.0 about 7 on the Odin. The app writes the time into `build-time.txt` in its folder.
 - **Ultra-widescreen:** 21:9 and 32:9 on a PC, in a window: overworld, towns, battles, menus, a skit and the opening movie. Not on
   an ultrawide monitor or a phone yet.
 - **Not tested:** other regions (they won't work), Linux and macOS (the build script is for Windows).

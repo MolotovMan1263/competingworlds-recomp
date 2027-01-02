@@ -44,6 +44,9 @@ class HomeScreenTest {
         override fun chooseDiscFolder() { calls += "folder" }
         override fun rescanDiscs() { calls += "rescan" }
         override fun setJapaneseVoices(where: Int) { calls += "voices $where" }
+        override fun chooseExtras(turnOn: Boolean) { calls += if (turnOn) "extras file, on" else "extras file" }
+        override fun openOutfits() { calls += "outfits" }
+        override fun setExtras(on: Boolean) { calls += "extras $on" }
         override fun setShowSpeed(shown: Boolean) { calls += "speed$shown" }
         override fun setSkipIntro(skip: Boolean) { calls += "intro$skip" }
         override fun setBackgroundShaders(on: Boolean) { calls += "shaders$on" }
@@ -1009,6 +1012,94 @@ class HomeScreenTest {
         layOut(view)
         press()
         assertEquals(listOf("voices 1", "voices 2", "voices 3", "voices 0", "voices 0"), calls)
+    }
+
+    @Test
+    fun extraScenesNeedTheFile() {
+        val view = home(ready)
+        view.show(HomeSection.DISCS)
+        layOut(view)
+        view.findViewWithTag<View>("extras").performClick()
+        assertEquals(HomeSection.EXTRAS, view.open)
+        layOut(view)
+        shoot(view, "5-extras-missing")
+        fun press(tag: String) = view.findViewWithTag<View>(tag).performClick()
+        press("on")
+        press("outfits")
+        view.render(ready.copy(extrasReady = true))
+        layOut(view)
+        press("on")
+        press("outfits")
+        view.render(ready.copy(extrasReady = true, extrasComplete = true, extrasOn = true, outfits = listOf(1, 2, 0, 0, 0, 3, 0, 0, 0)))
+        layOut(view)
+        shoot(view, "5-extras-on")
+        press("on")
+        press("file")
+        // Without the file, it can still be turned off.
+        view.render(ready.copy(extrasOn = true))
+        layOut(view)
+        press("on")
+        assertEquals(listOf("extras file, on", "extras file", "extras true", "outfits", "extras false", "extras file", "extras false"), calls)
+        view.back()
+        assertEquals(HomeSection.DISCS, view.open)
+    }
+
+    @Test
+    fun outfitsFitIntoOneNumber() {
+        val normal = List(9) { 0 }
+        assertEquals(normal, Outfits.unpack(0))
+        // Raine can't get hers from a scene.
+        assertEquals(listOf(0, 1, 2), Outfits.choices(3))
+        assertEquals(listOf(0, 1, 3, 2), Outfits.choices(-1))
+        assertEquals(listOf(3, 3, 3, 0, 3, 3, 3, 3, 3), Outfits.wear(normal, -1, 3))
+        val some = Outfits.wear(Outfits.wear(normal, 0, 1), 8, 2)
+        assertEquals(1 or (2 shl 16), Outfits.pack(some))
+        assertEquals(some, Outfits.unpack(Outfits.pack(some)))
+        assertEquals(87381, Outfits.pack(List(9) { 1 }))
+    }
+
+    @Test
+    fun laterTechsAreMarked() {
+        val later = SaveItems.techs.flatten().filter { it.kind == "+" }
+        assertEquals(listOf("Inspect Eye", "Judgment"), later.map { it.name })
+        assertEquals(listOf(29, 28), later.map { it.place })
+        val steam = SaveItems.techs.flatten().filter { it.kind == "P" }
+        assertEquals(listOf(30, 196, 198), steam.map { it.arte })
+        assertEquals(listOf(23, 20, 22), steam.map { it.place })
+    }
+
+    @Test
+    fun extraScenesFileIsChecked() {
+        val folder = java.nio.file.Files.createTempDirectory("extras").toFile()
+        val target = java.io.File(folder, ExtraStories.NAME)
+        val body = ByteArray(5000) { it.toByte() }
+        val data = java.nio.ByteBuffer.allocate(2048 + body.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        data.put("CWEXTRA1".toByteArray()).putInt(1).put("map/hra_t02.bin".toByteArray())
+        data.putInt(44, 1111170).putInt(48, 2048).putInt(52, body.size)
+            .putInt(56, java.util.zip.CRC32().apply { update(body) }.value.toInt())
+        data.position(2048)
+        data.put(body)
+        val good = data.array()
+        fun problem(bytes: ByteArray) = runCatching { ExtraStories.install(bytes.inputStream(), folder) }.exceptionOrNull()?.message
+        assertTrue(problem("GQSEAF and more".toByteArray())!!.startsWith("This isn't the file"))
+        assertTrue(problem(ByteArray(0))!!.startsWith("This isn't the file"))
+        assertTrue(problem(good.copyOf(6000))!!.startsWith("This file is incomplete"))
+        assertTrue(problem(good.copyOf().also { it[4000]++ })!!.startsWith("This file is incomplete"))
+        assertTrue(problem(good.copyOf().also { it[11] = -1 })!!.startsWith("This file is incomplete"))
+        assertFalse(target.exists())
+        assertFalse(ExtraStories.isComplete(folder))
+        assertEquals(null, problem(good))
+        assertFalse(ExtraStories.isComplete(folder))
+        val complete = good.copyOf().also { ByteArray(32) { i -> if (i < 5) "artes"[i].code.toByte() else 0 }.copyInto(it, 12) }
+        assertEquals(null, problem(complete))
+        assertTrue(ExtraStories.isComplete(folder))
+        assertEquals(null, problem(good))
+        assertTrue(target.readBytes().contentEquals(good))
+        // A bad one doesn't replace it, and nothing is left over.
+        problem(good.copyOf(6000))
+        assertTrue(target.readBytes().contentEquals(good))
+        assertEquals(1, folder.list()!!.size)
+        folder.deleteRecursively()
     }
 
     @Test

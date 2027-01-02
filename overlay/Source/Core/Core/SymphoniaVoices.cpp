@@ -15,8 +15,7 @@
 #include "Common/Swap.h"
 #include "Core/Config/StaticRecompSettings.h"
 #include "Core/Core.h"
-#include "Core/HW/Memmap.h"
-#include "Core/Symphonia.h"
+#include "Core/SymphoniaFiles.h"
 #include "Core/System.h"
 #include "DiscIO/VolumeDisc.h"
 
@@ -24,8 +23,13 @@ namespace SymphoniaVoices
 {
 namespace
 {
-// Behind the end of every GameCube disc. The game keeps offsets in 32 bits, which leaves room for a whole one.
-constexpr u64 START = 0x60000000, DISC_SIZE = 0x57058000;
+using SymphoniaFiles::Entry;
+using SymphoniaFiles::Place;
+using SymphoniaFiles::Ram;
+using SymphoniaFiles::Redirect;
+
+// There is room for a whole disc.
+constexpr u64 START = SymphoniaFiles::VOICES_START, DISC_SIZE = 0x57058000;
 // All four discs have all of them.
 constexpr std::array<const char*, 13> PATHS = {
     "cv/cht_disc_1.afs", "cv/cht_disc_2.afs", "cv/cht_common.afs",  // the lines of the skits
@@ -43,20 +47,9 @@ constexpr std::array<const char*, 13> SCENES = {
 // its own behind the Japanese disc.
 constexpr u64 SCENES_START = 0xB8000000, SCENE_SIZE = 0x4000000;
 constexpr u64 END = SCENES_START + SCENES.size() * SCENE_SIZE;
-static_assert(START + DISC_SIZE <= SCENES_START && END <= 0x100000000);
+static_assert(START + DISC_SIZE <= SCENES_START && END <= SymphoniaFiles::VOICES_END);
 constexpr u32 BLOCK = 2048;
 
-struct Place
-{
-  u32 offset = 0;
-  u32 size = 0;
-  bool operator==(const Place&) const = default;
-};
-struct Entry
-{
-  u32 index = 0;  // in the disc's file table
-  Place place;
-};
 using Entries = std::array<Entry, PATHS.size()>;
 using SceneEntries = std::array<Entry, SCENES.size()>;  // index 0 if the disc doesn't have it
 // How the game keeps the contents of an archive: the first block and the length of each file in blocks, 16 bits each
@@ -121,55 +114,23 @@ void WriteU32(u8* at, u32 value)
   std::copy_n(reinterpret_cast<const u8*>(&value), sizeof(value), at);
 }
 
-// Looks the files up in the disc's file table, whose order is the same in the game's memory.
 bool FindFiles(const DiscIO::Volume& disc, Entries& entries, SceneEntries& scenes)
 {
   scenes = {};
-  const auto at = disc.ReadSwapped<u32>(0x424, DiscIO::PARTITION_NONE);
-  const auto size = disc.ReadSwapped<u32>(0x428, DiscIO::PARTITION_NONE);
-  if (!at || !size || *size < 12 || *size > 0x100000)
-    return false;
-  std::vector<u8> table(*size);
-  if (!disc.Read(*at, *size, table.data(), DiscIO::PARTITION_NONE))
-    return false;
-  const u32 count = ReadU32(&table[8]);
-  if (count > *size / 12)
-    return false;
   size_t found = 0;
-  std::string folder;
-  u32 folder_end = 0;
-  for (u32 i = 1; i < count; ++i)
-  {
-    const u8* const entry = &table[i * 12];
-    const u32 name_at = count * 12 + (ReadU32(entry) & 0xFFFFFF);
-    if (name_at >= *size)
-      return false;
-    const auto name_end = std::find(table.begin() + name_at, table.end(), u8{0});
-    // The Japanese disc has the folders in capitals.
-    std::string name(table.begin() + name_at, name_end);
-    Common::ToLower(&name);
-    if (i >= folder_end)
-      folder.clear();
-    if (entry[0] != 0)
-    {
-      // The files are in a folder at the top. Deeper ones get a name that matches nothing.
-      folder += name + '/';
-      folder_end = std::max(folder_end, ReadU32(entry + 8));
-      continue;
-    }
-    const auto path = std::find(PATHS.begin(), PATHS.end(), folder + name);
-    const auto scene = std::find(SCENES.begin(), SCENES.end(), folder + name);
-    const Place place = {ReadU32(entry + 4), ReadU32(entry + 8)};
-    if (u64{place.offset} + place.size > DISC_SIZE)
-      continue;
+  const bool good = SymphoniaFiles::ForEach(disc, [&](const std::string& name, const Entry& entry) {
+    if (u64{entry.place.offset} + entry.place.size > DISC_SIZE)
+      return;
+    const auto path = std::find(PATHS.begin(), PATHS.end(), name);
+    const auto scene = std::find(SCENES.begin(), SCENES.end(), name);
     if (scene != SCENES.end())
-      scenes[scene - SCENES.begin()] = {i, place};
+      scenes[scene - SCENES.begin()] = entry;
     if (path == PATHS.end())
-      continue;
-    entries[path - PATHS.begin()] = {i, place};
+      return;
+    entries[path - PATHS.begin()] = entry;
     ++found;
-  }
-  return found == PATHS.size();
+  });
+  return good && found == PATHS.size();
 }
 
 // The archives' own numbers are little endian.
@@ -427,15 +388,6 @@ void OpenScenes()
   s_scenes = std::move(scenes);
 }
 
-// The game's memory. Null for an address outside of it.
-u8* Ram(Core::System& system, u32 address, u32 size)
-{
-  auto& memory = system.GetMemory();
-  if (address < 0x80000000 || address - 0x80000000 > memory.GetRamSizeReal() - size)
-    return nullptr;
-  return memory.GetRAM() + (address - 0x80000000);
-}
-
 // Points the game's file table at the wanted recordings.
 void ChooseFiles(Core::System& system, bool skits, bool battles, bool scenes, const Entries& japanese_files)
 {
@@ -451,34 +403,20 @@ void ChooseFiles(Core::System& system, bool skits, bool battles, bool scenes, co
     for (size_t i = 0; scenes && i < SCENES.size(); ++i)
       scene_sizes[i] = s_scenes[i] ? s_scenes[i]->size : 0;
   }
-  const u32 table = ReadU32(Ram(system, 0x80000038, 4));
-  // True if the file has changed. While the discs are changed, the table can still be the other disc's.
-  const auto choose = [&](const Entry& file, const Place& wanted) {
-    // 4 bytes for the name, then the offset and the size
-    u8* const entry = Ram(system, table + file.index * 12, 12);
-    if (!entry)
-      return false;
-    const Place now = {ReadU32(entry + 4), ReadU32(entry + 8)};
-    if (now == wanted || (now != file.place && !Owns(now.offset)))
-      return false;
-    WriteU32(entry + 4, wanted.offset);
-    WriteU32(entry + 8, wanted.size);
-    return true;
-  };
   bool changed = false;
   for (size_t i = 0; i < usa.size(); ++i)
   {
     const Place& japanese = japanese_files[i].place;
     const bool wanted = i < LINES ? skits : battles;
     const bool done =
-        choose(usa[i], wanted ? Place{static_cast<u32>(START + japanese.offset), japanese.size} : usa[i].place);
+        Redirect(system, usa[i], wanted ? Place{static_cast<u32>(START + japanese.offset), japanese.size} : usa[i].place);
     changed |= done && i < LINES;
   }
   for (size_t i = 0; i < SCENES.size(); ++i)
   {
     const Place japanese = {static_cast<u32>(SCENES_START + i * SCENE_SIZE), scene_sizes[i]};
     if (usa_scenes[i].index != 0)
-      changed |= choose(usa_scenes[i], japanese.size != 0 ? japanese : usa_scenes[i].place);
+      changed |= Redirect(system, usa_scenes[i], japanese.size != 0 ? japanese : usa_scenes[i].place);
   }
   if (!changed)
     return;
@@ -532,7 +470,7 @@ void SetVolume(Core::System& system, bool japanese)
   }
   table[0] = wanted;
 }
-bool ReadScene(u64 offset, u32 length, u8* out)
+void ReadScene(u64 offset, u32 length, u8* out)
 {
   std::fill_n(out, length, u8{0});
   std::shared_ptr<const Scene> scene;
@@ -541,7 +479,7 @@ bool ReadScene(u64 offset, u32 length, u8* out)
     scene = s_scenes[offset / SCENE_SIZE];
   }
   if (!scene)
-    return true;
+    return;
   const u64 start = offset % SCENE_SIZE, end = start + length;
   if (start < scene->head.size())
     std::copy(scene->head.begin() + start, scene->head.begin() + std::min<u64>(end, scene->head.size()), out);
@@ -560,7 +498,6 @@ bool ReadScene(u64 offset, u32 length, u8* out)
     else if (!scene->disc->Read(line->from + (from - line->at), to - from, out + (from - start), DiscIO::PARTITION_NONE))
       std::fill_n(out + (from - start), to - from, u8{0});
   }
-  return true;
 }
 }  // namespace
 
@@ -616,15 +553,13 @@ void ApplyFrame(const Core::CPUThreadGuard& guard)
   SetVolume(guard.GetSystem(), skits);
 }
 
-bool Owns(u64 offset)
-{
-  return offset >= START && offset < END && Symphonia::IsSymphonia();
-}
-
-bool Read(u64 offset, u32 length, u8* out)
+void Read(u64 offset, u32 length, u8* out)
 {
   if (offset >= SCENES_START)
-    return ReadScene(offset - SCENES_START, length, out);
+  {
+    ReadScene(offset - SCENES_START, length, out);
+    return;
+  }
   offset -= START;
   std::shared_ptr<DiscIO::Volume> disc;
   {
@@ -634,7 +569,7 @@ bool Read(u64 offset, u32 length, u8* out)
   if (!disc || !disc->Read(offset, length, out, DiscIO::PARTITION_NONE))
   {
     std::fill_n(out, length, u8{0});
-    return true;
+    return;
   }
   const std::lock_guard lock(s_mutex);
   for (const Bank& bank : s_japanese_banks)
@@ -643,6 +578,5 @@ bool Read(u64 offset, u32 length, u8* out)
     if (from < to)
       std::copy(bank.head.begin() + (from - bank.offset), bank.head.begin() + (to - bank.offset), out + (from - offset));
   }
-  return true;
 }
 }  // namespace SymphoniaVoices

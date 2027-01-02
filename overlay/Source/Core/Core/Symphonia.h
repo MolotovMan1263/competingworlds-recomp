@@ -34,6 +34,7 @@ enum Cheat : u32
 {
   CHEAT_HP = 0x01,
   CHEAT_TP = 0x02,
+  CHEAT_FAST_UNISON = 0x04,
   CHEAT_FEW_ENEMIES = 0x10,
   CHEAT_MANY_ENEMIES = 0x20,
   CHEAT_SAVE_ANYWHERE = 0x40,
@@ -71,6 +72,8 @@ u64 GetQuickSaveTime();
 
 // Whether the USA version of the game is running
 bool IsSymphonia();
+// Whether one of the story's markers is set in the game that is being played. Call it on the CPU thread.
+bool HasStoryFlag(const Core::CPUThreadGuard& guard, u32 flag);
 
 // For savestates, all on the CPU thread.
 // True while the game unpacks a file. The native unpacker keeps its progress outside of the game's memory, so a state

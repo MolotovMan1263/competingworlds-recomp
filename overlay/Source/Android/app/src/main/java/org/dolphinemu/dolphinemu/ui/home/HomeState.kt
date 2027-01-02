@@ -15,6 +15,7 @@ enum class HomeSection(val title: String, val inMenu: Boolean = true) {
     DISCS("Discs"),
     ADVANCED("Advanced"),
     TEXTURES("HD textures", false),
+    EXTRAS("Steam extras", false),
     EDIT("Edit", false),
     WEAPONS("Weapons", false)
 }
@@ -54,6 +55,12 @@ data class HomeState(
     val japaneseDiscs: Map<Int, String> = emptyMap(),
     /** Where they are heard: 0 nowhere, 1 in skits, 2 also in battles, 3 also in story scenes. */
     val japaneseVoices: Int = 0,
+    /** Whether the file with the story scenes, outfits and artes of later versions is there, and whether the scenes are used. */
+    val extrasReady: Boolean = false,
+    val extrasComplete: Boolean = false,
+    val extrasOn: Boolean = false,
+    /** What everyone wears, Lloyd first. See [Outfits]. */
+    val outfits: List<Int> = List(9) { 0 },
     val saves: List<SaveSlot> = emptyList(),
     val edit: EditState? = null,
     val weapons: WeaponState? = null,

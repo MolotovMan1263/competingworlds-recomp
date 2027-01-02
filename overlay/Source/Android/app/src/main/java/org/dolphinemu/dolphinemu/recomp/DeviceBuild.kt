@@ -39,7 +39,10 @@ class DeviceBuild private constructor(private val context: Context) {
     private val version = versions.firstOrNull()
 
     // Not included in Android's backups: it is made from the owner's disc.
-    private val root = File(context.noBackupFilesDir, "gamecode").also { keepEarlier(it, versions) }
+    private val root = File(context.noBackupFilesDir, "gamecode").also {
+        keepEarlier(it, versions)
+        dropOutdated(File(it, version ?: "none"))
+    }
     /** The results: the game's code, maps and menu art. */
     internal val finished = File(root, version ?: "none")
     private val work = File(root, "work-$version")
@@ -134,6 +137,7 @@ class DeviceBuild private constructor(private val context: Context) {
         run(listOf(tool("llvm"), "ld.lld") + flags("link.txt"))
         val made = File(work, MODULE)
         made.setReadOnly()
+        File(finished, MARK).createNewFile()
         if (!made.renameTo(module)) throw IOException("The finished code couldn't be saved.")
         work.deleteRecursively()
     }
@@ -241,6 +245,8 @@ class DeviceBuild private constructor(private val context: Context) {
 
     companion object {
         private const val MODULE = "gGQSEAF_recomp.so"
+        private const val MARK = "current"
+        private const val CHANGED = 1798545600000L // 29 December 2026, 12:00 UTC
         private const val DOL_SHA1 = "01a4ad21219e5635cbca144ea5de0c3dd284dc39"
         private const val SPACE = 700L shl 20
 
@@ -251,6 +257,15 @@ class DeviceBuild private constructor(private val context: Context) {
             val earlier = versions.drop(1).map { File(root, it) }.firstOrNull { File(it, MODULE).exists() } ?: return
             now.deleteRecursively()
             earlier.renameTo(now)
+        }
+
+        /**
+         * 1.1.0 changed the game's code, but went on using games that were built by 0.5.1 and before. Those are older
+         * than it. Games built since then have a mark, so a device with a wrong clock doesn't build again and again.
+         */
+        internal fun dropOutdated(folder: File) {
+            val module = File(folder, MODULE)
+            if (module.exists() && !File(folder, MARK).exists() && module.lastModified() < CHANGED) module.delete()
         }
 
         @android.annotation.SuppressLint("StaticFieldLeak") // the application's context
